@@ -100,7 +100,10 @@ export function LoginPage({ apiUrl, onLoginSuccess }) {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(data.detail || "Login failed.");
+        throw new Error(
+          data.detail ||
+            `Login failed (HTTP ${response.status}). Check that the backend server is up and VITE_API_URL is set if hosted separately.`
+        );
       }
       onLoginSuccess(data.access_token, data.user);
       setUsername("");

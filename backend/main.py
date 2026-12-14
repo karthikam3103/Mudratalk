@@ -17,6 +17,7 @@ from sklearn.neural_network import MLPClassifier
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 
@@ -89,7 +90,8 @@ app.add_middleware(
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ],
-    allow_credentials=True,
+    allow_origin_regex=r"^https://.*",
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -341,8 +343,8 @@ def predict_landmarks(image: np.ndarray) -> dict:
 # 6. HOME ROUTE
 # --------------------------------------------------
 
-@app.get("/")
-def home():
+@app.get("/api/health")
+def health():
     return {
         "project": "MUDRATALK",
         "status": "Backend running",
@@ -351,6 +353,14 @@ def home():
             "landmarks": landmark_model is not None,
         },
     }
+
+
+@app.get("/")
+def home():
+    index_file = FRONTEND_DIST_DIR / "index.html"
+    if index_file.exists():
+        return FileResponse(index_file)
+    return health()
 
 
 # --------------------------------------------------
