@@ -11,7 +11,6 @@ os.environ.setdefault("MPLCONFIGDIR", "/tmp/.matplotlib")
 
 import certifi
 os.environ["SSL_CERT_FILE"] = certifi.where()
-ssl._create_default_https_context = ssl._create_unverified_context
 
 parser = argparse.ArgumentParser(description="Train Mudra Recognition CNN (ResNet50 / EfficientNetB0 / MobileNetV2)")
 parser.add_argument(
@@ -48,7 +47,6 @@ CLASS_NAMES_PATH = Path(__file__).resolve().parent / "mudra_classes.json"
 
 IMAGE_SIZE = (128, 128)
 BATCH_SIZE = 32
-EPOCHS = 30
 SEED = 42
 
 tf.keras.utils.set_random_seed(SEED)
@@ -130,9 +128,11 @@ test_ds = test_ds.prefetch(buffer_size=AUTOTUNE)
 print(f"\n[INFO] Selected Model Architecture: {SELECTED_ARCH.upper()}")
 
 data_augmentation = keras.Sequential([
-    layers.RandomRotation(0.08),
-    layers.RandomZoom(0.12),
-    layers.RandomTranslation(0.08, 0.08),
+    layers.RandomRotation(0.15),
+    layers.RandomZoom(0.2),
+    layers.RandomTranslation(0.1, 0.1),
+    layers.RandomContrast(0.2),
+    layers.RandomBrightness(0.2),
     layers.RandomFlip("horizontal"),
 ], name="data_augmentation")
 
@@ -222,18 +222,21 @@ callbacks = [
 
 print("\nStarting Stage 1: Feature Extraction Training (Top Layers)...\n")
 
+stage1_epochs = max(1, int(EPOCHS * 0.6))
+stage2_epochs = max(1, EPOCHS - stage1_epochs)
+
 history = model.fit(
     train_ds,
     validation_data=val_ds,
-    epochs=15,
+    epochs=stage1_epochs,
     callbacks=callbacks
 )
 
 # --------------------------------------------------
-# 9B. FINE-TUNING (STAGE 2: TOP MOBILENET LAYERS)
+# 9B. FINE-TUNING (STAGE 2: TOP LAYERS)
 # --------------------------------------------------
 
-print("\nStarting Stage 2: Fine-Tuning Top MobileNetV2 Layers...\n")
+print(f"\nStarting Stage 2: Fine-Tuning Top {SELECTED_ARCH.upper()} Layers...\n")
 base_model.trainable = True
 # Fine-tune only the top 30 layers
 for layer in base_model.layers[:-30]:
@@ -263,7 +266,7 @@ fine_tune_callbacks = [
 history_fine = model.fit(
     train_ds,
     validation_data=val_ds,
-    epochs=10,
+    epochs=stage2_epochs,
     callbacks=fine_tune_callbacks
 )
 

@@ -3,17 +3,27 @@ from __future__ import annotations
 
 import io
 import json
+import pickle
 import uuid
 from pathlib import Path
 
 import cv2
+import mediapipe as mp
 import numpy as np
 import tensorflow as tf
+from mediapipe.tasks import python as mp_python
+from mediapipe.tasks.python import vision
+from sklearn.neural_network import MLPClassifier
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
+
+try:
+    from .auth_reports import init_db, require_admin, router as auth_router
+except ImportError:
+    from auth_reports import init_db, require_admin, router as auth_router
 
 
 # --------------------------------------------------
@@ -27,12 +37,19 @@ FRONTEND_DIST_DIR = PROJECT_DIR / "frontend" / "dist"
 DATASET_DIR = PROJECT_DIR / "dataset"
 SAMPLE_DIR = DATASET_DIR / "train"
 
+# CNN Model
 MODEL_PATH = BASE_DIR / "mudra_cnn.keras"
 CLASS_NAMES_PATH = BASE_DIR / "mudra_classes.json"
+
+# Landmark Model
+LANDMARK_MODEL_PATH = BASE_DIR / "mudra_model_landmarks.pkl"
+LANDMARK_CLASSES_PATH = BASE_DIR / "mudra_landmarks_classes.json"
+LANDMARK_TASK_MODEL = BASE_DIR / "hand_landmarker.task"
 
 IMAGE_SIZE = (128, 128)
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 CONFIDENCE_THRESHOLD = 0.45
+LANDMARK_CONFIDENCE_THRESHOLD = 0.55
 
 
 # --------------------------------------------------
@@ -85,6 +102,11 @@ app.add_middleware(
 cnn_model = None
 class_names = []
 
+# Landmark Model
+landmark_model = None
+landmark_classes = []
+landmarker = None
+
 
 def load_cnn_model():
     global cnn_model, class_names
@@ -114,12 +136,57 @@ def load_cnn_model():
     print(f"Number of classes: {len(class_names)}")
 
 
+def load_landmark_model():
+    global landmark_model, landmark_classes, landmarker
+
+    if landmark_model is not None:
+        return
+
+    if not LANDMARK_MODEL_PATH.exists():
+        raise RuntimeError(f"Landmark model not found: {LANDMARK_MODEL_PATH}")
+
+    if not LANDMARK_CLASSES_PATH.exists():
+        raise RuntimeError(
+            f"Landmark class labels not found: {LANDMARK_CLASSES_PATH}"
+        )
+
+    if not LANDMARK_TASK_MODEL.exists():
+        raise RuntimeError(f"MediaPipe task model not found: {LANDMARK_TASK_MODEL}")
+
+    with open(LANDMARK_MODEL_PATH, "rb") as f:
+        landmark_model = pickle.load(f)
+
+    with open(LANDMARK_CLASSES_PATH, "r", encoding="utf-8") as f:
+        landmark_classes = json.load(f)
+
+    # Initialize MediaPipe HandLandmarker
+    base_options = mp_python.BaseOptions(model_asset_path=str(LANDMARK_TASK_MODEL))
+    options = vision.HandLandmarkerOptions(
+        base_options=base_options,
+        running_mode=vision.RunningMode.IMAGE,
+        num_hands=1,
+        min_hand_detection_confidence=0.5,
+        min_hand_presence_confidence=0.5,
+        min_tracking_confidence=0.5,
+    )
+    landmarker = vision.HandLandmarker.create_from_options(options)
+
+    print("MUDRATALK Landmark model loaded successfully.")
+    print(f"Number of classes: {len(landmark_classes)}")
+
+
 @app.on_event("startup")
 def startup_event():
+    init_db()
     try:
         load_cnn_model()
     except Exception as error:
         print(f"CNN loading error: {error}")
+
+    try:
+        load_landmark_model()
+    except Exception as error:
+        print(f"Landmark loading error: {error}")
 
 
 # --------------------------------------------------
@@ -198,6 +265,79 @@ def prepare_cnn_input(image: np.ndarray) -> np.ndarray:
 
 
 # --------------------------------------------------
+# LANDMARK EXTRACTION AND PREDICTION
+# --------------------------------------------------
+
+def normalize_landmarks(landmarks: np.ndarray) -> np.ndarray:
+    """Normalize landmarks to be relative to the wrist and scale-invariant."""
+    landmarks = landmarks.reshape(21, 3)
+    wrist = landmarks[0]
+    landmarks -= wrist
+    max_dist = np.max(np.linalg.norm(landmarks, axis=1))
+    if max_dist > 0:
+        landmarks /= max_dist
+    return landmarks.flatten()
+
+
+def extract_landmarks(image: np.ndarray) -> np.ndarray | None:
+    if landmarker is None:
+        return None
+
+    # Convert BGR to RGB
+    image_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=image_rgb)
+
+    results = landmarker.detect(mp_image)
+
+    if not results.hand_landmarks:
+        return None
+
+    hand_landmarks = results.hand_landmarks[0]
+    feature_vector = np.array([[lm.x, lm.y, lm.z] for lm in hand_landmarks]).flatten()
+
+    return normalize_landmarks(feature_vector)
+
+
+def predict_landmarks(image: np.ndarray) -> dict:
+    """Run landmark-based prediction on the image."""
+    if landmark_model is None or landmarker is None:
+        return {
+            "model": "MUDRATALK Landmarks",
+            "recognized": False,
+            "prediction": None,
+            "candidate": None,
+            "accuracy": 0.0,
+            "message": "Landmark model not loaded."
+        }
+
+    features = extract_landmarks(image)
+    if features is None:
+        return {
+            "model": "MUDRATALK Landmarks",
+            "recognized": False,
+            "prediction": None,
+            "candidate": None,
+            "accuracy": 0.0,
+            "message": "No hand landmarks detected."
+        }
+
+    probabilities = landmark_model.predict_proba([features])[0]
+    index = int(np.argmax(probabilities))
+    score = float(probabilities[index])
+    recognized = score >= LANDMARK_CONFIDENCE_THRESHOLD
+    name = landmark_classes[index]
+
+    return {
+        "model": "MUDRATALK Landmarks",
+        "recognized": recognized,
+        "prediction": name if recognized else None,
+        "candidate": name,
+        "accuracy": score,
+        "message": f"Detected {name}." if recognized else "Gesture unclear (landmarks)."
+    }
+
+
+# --------------------------------------------------
 # 6. HOME ROUTE
 # --------------------------------------------------
 
@@ -206,7 +346,10 @@ def home():
     return {
         "project": "MUDRATALK",
         "status": "Backend running",
-        "model": "CNN",
+        "models": {
+            "cnn": cnn_model is not None,
+            "landmarks": landmark_model is not None,
+        },
     }
 
 
@@ -216,7 +359,8 @@ def home():
 
 @app.get("/api/model/status")
 def model_status():
-    ready = cnn_model is not None
+    cnn_ready = cnn_model is not None
+    landmark_ready = landmark_model is not None
 
     counts = {}
 
@@ -235,11 +379,18 @@ def model_status():
             counts[mudra] = 0
 
     return {
-        "ready": ready,
-        "classes": class_names if ready else [],
-        "counts": counts,
-        "total": sum(counts.values()),
-        "model": "MUDRATALK CNN",
+        "cnn": {
+            "ready": cnn_ready,
+            "classes": class_names if cnn_ready else [],
+            "counts": counts,
+            "total": sum(counts.values()),
+            "model": "MUDRATALK CNN",
+        },
+        "landmarks": {
+            "ready": landmark_ready,
+            "classes": landmark_classes if landmark_ready else [],
+            "model": "MUDRATALK Landmarks",
+        },
     }
 
 
@@ -250,7 +401,8 @@ def model_status():
 @app.post("/api/collect")
 async def collect_sample(
     file: UploadFile = File(...),
-    mudra: str = Query(...)
+    mudra: str = Query(...),
+    _admin: dict = Depends(require_admin),
 ):
     if mudra not in ALLOWED_MUDRAS:
         raise HTTPException(
@@ -285,7 +437,7 @@ async def collect_sample(
 # --------------------------------------------------
 
 @app.post("/api/train")
-def train_model():
+def train_model(_admin: dict = Depends(require_admin)):
     raise HTTPException(
         status_code=409,
         detail=(
@@ -297,60 +449,115 @@ def train_model():
 
 
 # --------------------------------------------------
-# 10. CNN PREDICTION
+# 10. COMBINED PREDICTION (CNN + Landmarks)
 # --------------------------------------------------
+
+def combine_predictions(cnn_result: dict, landmark_result: dict) -> dict:
+    """
+    Combine CNN and Landmark predictions using weighted confidence.
+    If both agree, boost confidence. If they disagree, prefer the higher confidence one.
+    """
+    cnn_rec = cnn_result.get("recognized", False)
+    lm_rec = landmark_result.get("recognized", False)
+    cnn_name = cnn_result.get("candidate")
+    lm_name = landmark_result.get("candidate")
+    cnn_conf = cnn_result.get("accuracy", 0.0)
+    lm_conf = landmark_result.get("accuracy", 0.0)
+
+    # If both agree and are recognized
+    if cnn_rec and lm_rec and cnn_name == lm_name:
+        combined_conf = min(0.99, (cnn_conf + lm_conf) / 2 + 0.15)  # Boost
+        return {
+            "recognized": True,
+            "prediction": cnn_name,
+            "candidate": cnn_name,
+            "accuracy": combined_conf,
+            "message": f"Strong match: {cnn_name}",
+            "agreement": "both",
+            "cnn_confidence": cnn_conf,
+            "landmark_confidence": lm_conf,
+        }
+
+    # If both agree but neither is above threshold
+    if not cnn_rec and not lm_rec and cnn_name == lm_name:
+        combined_conf = max(cnn_conf, lm_conf)
+        return {
+            "recognized": False,
+            "prediction": None,
+            "candidate": cnn_name,
+            "accuracy": combined_conf,
+            "message": f"Both models suggest {cnn_name} but confidence is low.",
+            "agreement": "both_low",
+            "cnn_confidence": cnn_conf,
+            "landmark_confidence": lm_conf,
+        }
+
+    # Disagreement or only one recognized - pick higher confidence
+    if cnn_conf >= lm_conf:
+        primary = cnn_result
+        primary["model"] = "MUDRATALK CNN (primary)"
+    else:
+        primary = landmark_result
+        primary["model"] = "MUDRATALK Landmarks (primary)"
+
+    primary["agreement"] = "disagree" if cnn_name != lm_name else "single"
+    primary["cnn_confidence"] = cnn_conf
+    primary["landmark_confidence"] = lm_conf
+
+    return primary
+
 
 @app.post("/api/predict")
 async def predict_mudra(file: UploadFile = File(...)):
 
-    if cnn_model is None:
-        raise HTTPException(
-            status_code=503,
-            detail="CNN model is not loaded. Check model files and restart the backend."
-        )
-
     image = await read_image(file)
 
-    hand_crop, hand_detected = extract_hand_crop(image)
-    if not hand_detected:
-        return {
-            "status": "prediction",
-            "recognized": False,
-            "prediction": None,
-            "candidate": None,
-            "accuracy": 0.0,
-            "message": "No hand detected. Please hold your hand clearly in front of the camera.",
-            "model": "MUDRATALK CNN",
-        }
-
-    model_input = prepare_cnn_input(hand_crop)
-
-    probabilities = cnn_model.predict(
-        model_input,
-        verbose=0
-    )[0]
-
-    index = int(np.argmax(probabilities))
-    score = float(probabilities[index])
-
-    recognized = score >= CONFIDENCE_THRESHOLD
-
-    name = class_names[index]
-
-    return {
-        "status": "prediction",
-        "recognized": recognized,
-        "prediction": name if recognized else None,
-        "candidate": name,
-        "accuracy": score,
-        "message": (
-            f"Detected {name}."
-            if recognized
-            else "Gesture unclear. Hold your hand steady and try again."
-        ),
+    # Run CNN prediction
+    cnn_result = {
+        "recognized": False,
+        "prediction": None,
+        "candidate": None,
+        "accuracy": 0.0,
+        "message": "CNN model not loaded.",
         "model": "MUDRATALK CNN",
     }
 
+    if cnn_model is not None:
+        hand_crop, hand_detected = extract_hand_crop(image)
+        if hand_detected:
+            model_input = prepare_cnn_input(hand_crop)
+            probabilities = cnn_model.predict(model_input, verbose=0)[0]
+            index = int(np.argmax(probabilities))
+            score = float(probabilities[index])
+            recognized = score >= CONFIDENCE_THRESHOLD
+            name = class_names[index]
+            cnn_result = {
+                "status": "prediction",
+                "recognized": recognized,
+                "prediction": name if recognized else None,
+                "candidate": name,
+                "accuracy": score,
+                "message": f"Detected {name}." if recognized else "Gesture unclear (CNN).",
+                "model": "MUDRATALK CNN",
+            }
+        else:
+            cnn_result["message"] = "No hand crop detected (CNN)."
+
+    # Run Landmark prediction
+    landmark_result = predict_landmarks(image)
+
+    # Combine results
+    combined = combine_predictions(cnn_result, landmark_result)
+
+    return {
+        "status": "prediction",
+        "combined": combined,
+        "cnn": cnn_result,
+        "landmarks": landmark_result,
+    }
+
+
+app.include_router(auth_router)
 
 if FRONTEND_DIST_DIR.exists():
     app.mount(

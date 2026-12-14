@@ -18,6 +18,8 @@ dataset/pdf_source/crops/
 dataset/pdf_source/contact_sheet.jpg
 
 backend/mudra_model.pkl
+backend/mudratalk.db
+backend/.auth_secret
 backend/*.before-*
 backend/*.backup
 frontend/public/mudras_lowres_backup/

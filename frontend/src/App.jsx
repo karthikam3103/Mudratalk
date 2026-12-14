@@ -3,6 +3,18 @@ import "./App.css";
 import mudraImages from "./mudras.json";
 import mudraTranslations from "./mudraTranslations.json";
 import { drawHandSkeleton, classifyLandmarks, classifyDoubleHands } from "./landmarkClassifier";
+import {
+  AdminPanel,
+  LoginPage,
+  StudentReportPanel,
+  SuperAdminPanel,
+} from "./AuthAndReports";
+
+function formatRoleLabel(role) {
+  if (role === "super_admin") return "Super Admin";
+  if (role === "admin") return "Admin";
+  return "Student";
+}
 
 const API_URL = import.meta.env.VITE_API_URL || (
   import.meta.env.DEV ? "http://127.0.0.1:8000" : window.location.origin
@@ -25,10 +37,11 @@ const mudras = {
 };
 
 
-function MudraLibrary() {
-  const [group, setGroup] = useState("asamyuta");
-  const [selectedName, setSelectedName] = useState("");
+function MudraLibrary({ authToken, onMarkStudied, initialGroup, initialMudra }) {
+  const [group, setGroup] = useState(initialGroup === "Samyuta" ? "samyuta" : "asamyuta");
+  const [selectedName, setSelectedName] = useState(initialMudra || "");
   const [search, setSearch] = useState("");
+  const [studiedFeedback, setStudiedFeedback] = useState("");
 
   const groups = {
     asamyuta: [
@@ -205,9 +218,29 @@ function MudraLibrary() {
         <article className="selected-mudra-detail">
           <div className="selected-mudra-header">
             <h3>{selectedName}</h3>
-            <span className="mudra-category-pill">
-              {group === "asamyuta" ? "Single Hand (Asamyuta Hasta)" : "Double Hand (Samyuta Hasta)"}
-            </span>
+            <div className="selected-mudra-meta">
+              <span className="mudra-category-pill">
+                {group === "asamyuta" ? "Single Hand (Asamyuta Hasta)" : "Double Hand (Samyuta Hasta)"}
+              </span>
+              {authToken && (
+                <button
+                  type="button"
+                  className="portal-pill active"
+                  onClick={async () => {
+                    const ok = await onMarkStudied?.(
+                      selectedName,
+                      group === "asamyuta" ? "Asamyuta" : "Samyuta"
+                    );
+                    setStudiedFeedback(
+                      ok ? `Saved "${selectedName}" to Today's Report!` : "Already logged recently."
+                    );
+                  }}
+                >
+                  ✓ Mark as Learned Today
+                </button>
+              )}
+            </div>
+            {studiedFeedback && <p className="portal-success" style={{ marginTop: "10px" }}>{studiedFeedback}</p>}
           </div>
 
           <div className="selected-mudra-visual-wrap">
@@ -268,6 +301,21 @@ function App() {
   const [sampleCounts, setSampleCounts] = useState({});
   const [trainingMessage, setTrainingMessage] = useState("");
   const [isTraining, setIsTraining] = useState(false);
+
+  const [authToken, setAuthToken] = useState(() => localStorage.getItem("mudratalk_token") || "");
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      const saved = localStorage.getItem("mudratalk_user");
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [activePortalTab, setActivePortalTab] = useState("");
+  const [reportRefreshKey, setReportRefreshKey] = useState(0);
+  const [recentLoggedBanner, setRecentLoggedBanner] = useState("");
+  const [jumpMudra, setJumpMudra] = useState(null);
+  const loggedCooldownRef = useRef({});
 
   const trainingMudras = [
     "Pataka", "Tripataka", "Ardhapataka", "Kartarimukha 1",
@@ -779,10 +827,117 @@ function App() {
     setIsSpeaking(false);
   }
 
+  const handleLogout = useCallback(() => {
+    localStorage.removeItem("mudratalk_token");
+    localStorage.removeItem("mudratalk_user");
+    setAuthToken("");
+    setCurrentUser(null);
+    setActivePortalTab("");
+    setRecentLoggedBanner("");
+  }, []);
+
+  const handleLoginSuccess = useCallback((token, user) => {
+    localStorage.setItem("mudratalk_token", token);
+    localStorage.setItem("mudratalk_user", JSON.stringify(user));
+    setAuthToken(token);
+    setCurrentUser(user);
+    if (user.role === "super_admin") {
+      setActivePortalTab("super_admin");
+    } else if (user.role === "admin") {
+      setActivePortalTab("admin");
+    } else {
+      setActivePortalTab("");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authToken) return;
+    let cancelled = false;
+    fetch(`${API_URL}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    })
+      .then(async (res) => {
+        if (res.status === 401 || res.status === 403) {
+          throw new Error("UNAUTHORIZED");
+        }
+        if (!res.ok) return null;
+        return res.json();
+      })
+      .then((data) => {
+        if (!cancelled && data?.user) {
+          setCurrentUser(data.user);
+          localStorage.setItem("mudratalk_user", JSON.stringify(data.user));
+        }
+      })
+      .catch((err) => {
+        if (!cancelled && err.message === "UNAUTHORIZED") {
+          handleLogout();
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, handleLogout]);
+
+  const logMudraPractice = useCallback(
+    async (mudraName, mudraGroup = "Asamyuta", accuracyPct = 100, mode = "camera") => {
+      if (!authToken || !mudraName) return false;
+      const key = `${mudraName}:${mode}`;
+      const now = Date.now();
+      if (loggedCooldownRef.current[key] && now - loggedCooldownRef.current[key] < 60_000) {
+        return false;
+      }
+      loggedCooldownRef.current[key] = now;
+
+      try {
+        const response = await fetch(`${API_URL}/api/progress/log`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({
+            mudra_name: mudraName,
+            mudra_group: mudraGroup,
+            accuracy: Math.max(0, Math.min(100, Number(accuracyPct) || 0)),
+            mode,
+          }),
+        });
+        if (!response.ok) return false;
+        const data = await response.json();
+        if (data.saved) {
+          setReportRefreshKey((k) => k + 1);
+          setRecentLoggedBanner(`✓ Saved "${mudraName}" to Today's Report`);
+          return true;
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    },
+    [authToken]
+  );
+
+  useEffect(() => {
+    if (!authToken || !liveResult?.recognized || !liveResult.prediction) return;
+    if (liveResult.prediction.includes("Adjusting")) return;
+    const accuracyPct = Math.round((Number(liveResult.accuracy) || 0.85) * 100);
+    if (accuracyPct < 60) return;
+    const groupName = handMode === "double" ? "Samyuta" : "Asamyuta";
+    const timerId = window.setTimeout(() => {
+      logMudraPractice(liveResult.prediction, groupName, accuracyPct, "camera");
+    }, 0);
+    return () => window.clearTimeout(timerId);
+  }, [authToken, liveResult, handMode, logMudraPractice]);
+
+  if (!authToken || !currentUser) {
+    return <LoginPage apiUrl={API_URL} onLoginSuccess={handleLoginSuccess} />;
+  }
+
   return (
     <div className="app home-page video-page single-page" id="top">
       <header className="navbar">
-        <a className="brand" href="#top">
+        <a className="brand" href="#top" onClick={() => setActivePortalTab("")}>
           <span className="brand-icon" aria-hidden="true">M</span>
 
           <span>
@@ -791,12 +946,119 @@ function App() {
           </span>
         </a>
 
-        <nav>
-          <a href="#learn">Learn</a>
-          <a href="#mudra-library">Mudra Library</a>
-          <a href="#recognize">Recognition</a>
+        <nav className="navbar-links">
+          <a href="#learn" onClick={() => setActivePortalTab("")}>Learn</a>
+          <a href="#mudra-library" onClick={() => setActivePortalTab("")}>Mudra Library</a>
+          <a href="#recognize" onClick={() => setActivePortalTab("")}>Recognition</a>
+
+          <button
+            type="button"
+            className={`nav-portal-btn ${activePortalTab === "report" ? "active" : ""}`}
+            onClick={() => setActivePortalTab(activePortalTab === "report" ? "" : "report")}
+          >
+            My Report
+          </button>
+
+          {(currentUser.role === "admin" || currentUser.role === "super_admin") && (
+            <button
+              type="button"
+              className={`nav-portal-btn ${activePortalTab === "admin" ? "active" : ""}`}
+              onClick={() => setActivePortalTab(activePortalTab === "admin" ? "" : "admin")}
+            >
+              Student Reports
+            </button>
+          )}
+
+          {currentUser.role === "super_admin" && (
+            <button
+              type="button"
+              className={`nav-portal-btn ${activePortalTab === "super_admin" ? "active" : ""}`}
+              onClick={() =>
+                setActivePortalTab(activePortalTab === "super_admin" ? "" : "super_admin")
+              }
+            >
+              Super Admin
+            </button>
+          )}
+
+          <span className="nav-user-chip" title={`@${currentUser.username}`}>
+            {currentUser.full_name} · <b>{formatRoleLabel(currentUser.role)}</b>
+          </span>
+
+          <button type="button" className="nav-auth-btn" onClick={handleLogout}>
+            Logout
+          </button>
         </nav>
       </header>
+
+      {currentUser && activePortalTab && (
+        <section id="portal-dashboard" className="section portal-section">
+          <div className="portal-topbar no-print">
+            <div className="portal-tabs-row">
+              <button
+                type="button"
+                className={`portal-pill ${activePortalTab === "report" ? "active" : ""}`}
+                onClick={() => setActivePortalTab("report")}
+              >
+                My Mudra Report
+              </button>
+              {(currentUser.role === "admin" || currentUser.role === "super_admin") && (
+                <button
+                  type="button"
+                  className={`portal-pill ${activePortalTab === "admin" ? "active" : ""}`}
+                  onClick={() => setActivePortalTab("admin")}
+                >
+                  All Student Reports
+                </button>
+              )}
+              {currentUser.role === "super_admin" && (
+                <button
+                  type="button"
+                  className={`portal-pill ${activePortalTab === "super_admin" ? "active" : ""}`}
+                  onClick={() => setActivePortalTab("super_admin")}
+                >
+                  Super Admin (Create Users)
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setActivePortalTab("")}
+            >
+              Back to Home
+            </button>
+          </div>
+
+          {activePortalTab === "report" && (
+            <StudentReportPanel
+              apiUrl={API_URL}
+              token={authToken}
+              refreshKey={reportRefreshKey}
+              onPracticeMudra={(name, group) => {
+                setJumpMudra({ name, group, ts: Date.now() });
+                setActivePortalTab("");
+                window.setTimeout(() => {
+                  document.getElementById("mudra-library")?.scrollIntoView({ behavior: "smooth" });
+                }, 60);
+              }}
+            />
+          )}
+
+          {activePortalTab === "admin" &&
+            (currentUser.role === "admin" || currentUser.role === "super_admin") && (
+              <AdminPanel apiUrl={API_URL} token={authToken} />
+            )}
+
+          {activePortalTab === "super_admin" && currentUser.role === "super_admin" && (
+            <SuperAdminPanel
+              apiUrl={API_URL}
+              token={authToken}
+              currentUser={currentUser}
+            />
+          )}
+        </section>
+      )}
 
       <main id="home">
         <section className="hero">
@@ -970,7 +1232,13 @@ function App() {
           </article>
         </section>
 
-      <MudraLibrary />
+      <MudraLibrary
+        key={jumpMudra?.ts || "default"}
+        authToken={authToken}
+        initialGroup={jumpMudra?.group}
+        initialMudra={jumpMudra?.name}
+        onMarkStudied={(name, groupName) => logMudraPractice(name, groupName, 100, "study")}
+      />
 
         <section id="recognize" className="section recognition-section">
           <div className="section-heading">
@@ -1107,6 +1375,12 @@ function App() {
                   <strong>Meaning & Context</strong>
                   <p>{liveResult.meaning}</p>
                 </div>
+              )}
+
+              {recentLoggedBanner && (
+                <p className="portal-success" style={{ marginTop: "12px" }}>
+                  {recentLoggedBanner}
+                </p>
               )}
             </article>
           </div>
