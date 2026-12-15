@@ -123,6 +123,25 @@ export function LoginPage({ apiUrl, onLoginSuccess }) {
 
   return (
     <div className="login-screen video-page">
+      <video
+        ref={(el) => {
+          if (el) {
+            el.defaultMuted = true;
+            el.muted = true;
+            el.play().catch(() => {});
+          }
+        }}
+        className="global-dance-video"
+        autoPlay
+        muted
+        loop
+        playsInline
+        preload="auto"
+        aria-hidden="true"
+      >
+        <source src="/mudratalk_clean_dance_video.mp4" type="video/mp4" />
+      </video>
+
       <div className="portal-modal-card login-screen-card" role="main" aria-labelledby="login-page-title">
         <div className="login-brand-row">
           <span className="brand-icon" aria-hidden="true">M</span>

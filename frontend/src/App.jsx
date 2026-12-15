@@ -970,6 +970,25 @@ function App() {
 
   return (
     <div className="app home-page video-page single-page" id="top">
+      <video
+        ref={(el) => {
+          if (el) {
+            el.defaultMuted = true;
+            el.muted = true;
+            el.play().catch(() => {});
+          }
+        }}
+        className="global-dance-video"
+        autoPlay
+        muted
+        loop
+        playsInline
+        preload="auto"
+        aria-hidden="true"
+      >
+        <source src="/mudratalk_clean_dance_video.mp4" type="video/mp4" />
+      </video>
+
       <header className="navbar">
         <a className="brand" href="#top" onClick={() => setActivePortalTab("")}>
           <span className="brand-icon" aria-hidden="true">M</span>
@@ -1096,24 +1115,6 @@ function App() {
 
       <main id="home">
         <section className="hero">
-          <video
-            ref={(el) => {
-              if (el) {
-                el.defaultMuted = true;
-                el.muted = true;
-                el.play().catch(() => {});
-              }
-            }}
-            className="hero-background-video"
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="auto"
-            aria-hidden="true"
-          >
-            <source src="/mudratalk_clean_dance_video.mp4" type="video/mp4" />
-          </video>
           <div className="hero-copy">
             <span className="eyebrow">INDIAN CLASSICAL DANCE · AI</span>
 

@@ -1458,8 +1458,9 @@ html {
 #learn,
 #recognize,
 #mudra-library,
-#meaning {
-  scroll-margin-top: 0 !important;
+#meaning,
+#portal-dashboard {
+  scroll-margin-top: 84px !important;
 }
 
 
@@ -1522,7 +1523,7 @@ html {
   align-items: center;
   gap: 32px;
   padding: 40px 8%;
-  background: #0d0609;
+  background: transparent;
 }
 
 .home-page .hero-background-video {
@@ -2588,5 +2589,95 @@ html {
     opacity: 1 !important;
     transform: none !important;
     transition: none !important;
+  }
+}
+
+/* --------------------------------------------------
+   GLOBAL DANCING GIRL BACKGROUND ACROSS ALL PAGES
+   -------------------------------------------------- */
+
+.global-dance-video {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 60% 22%;
+  pointer-events: none;
+}
+
+.app.video-page > main,
+.app.video-page > .portal-section {
+  position: relative;
+  z-index: 1;
+}
+
+/* Soft dark veil over non-hero sections so text stays crisp while she dances behind */
+.video-page #learn,
+.video-page #meaning,
+.video-page #mudra-library,
+.video-page #recognize {
+  position: relative;
+  background: rgba(14, 7, 11, 0.58);
+}
+
+.video-page .portal-section {
+  background: rgba(14, 7, 11, 0.64);
+}
+
+/* Glass cards so the dancer moves softly behind content surfaces */
+.video-page .reference-card,
+.video-page .instruction-card,
+.video-page .camera-card,
+.video-page .result-card,
+.video-page .meaning-card,
+.video-page .selected-mudra-detail,
+.video-page .report-shell,
+.video-page .mudra-selection-card {
+  background: rgba(24, 10, 17, 0.84) !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Login screen with dancing girl behind card */
+.login-screen {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #0d0609;
+}
+
+.login-screen::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at center,
+    rgba(14, 7, 11, 0.58) 0%,
+    rgba(14, 7, 11, 0.42) 55%,
+    rgba(14, 7, 11, 0.65) 100%
+  );
+}
+
+.login-screen-card {
+  position: relative;
+  z-index: 1;
+  background: rgba(24, 10, 17, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+@media (max-width: 900px) {
+  .global-dance-video {
+    object-position: 55% 20%;
+  }
+}
+
+@media print {
+  .global-dance-video {
+    display: none !important;
   }
 }
