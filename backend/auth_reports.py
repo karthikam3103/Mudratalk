@@ -429,6 +429,32 @@ def log_mudra_progress(body: LogProgressRequest, user: dict = Depends(get_curren
     return {"saved": True, "id": new_id, "practiced_date": today_str}
 
 
+@router.delete("/progress/today")
+def unlearn_mudra_today(
+    mudra_name: str = Query(..., min_length=1, max_length=80),
+    user: dict = Depends(get_current_user),
+):
+    today_str = date.today().isoformat()
+    clean_name = mudra_name.strip()
+    with get_db() as conn:
+        cursor = conn.execute(
+            """
+            DELETE FROM mudra_progress
+            WHERE user_id = ? AND LOWER(mudra_name) = LOWER(?) AND practiced_date = ?
+            """,
+            (user["id"], clean_name, today_str),
+        )
+        conn.commit()
+        deleted = cursor.rowcount
+
+    return {
+        "removed": deleted > 0,
+        "deleted_count": deleted,
+        "mudra_name": clean_name,
+        "practiced_date": today_str,
+    }
+
+
 @router.get("/reports/my")
 def get_my_report(
     date_filter: Literal["all", "today", "7days", "past"] = Query(default="all"),

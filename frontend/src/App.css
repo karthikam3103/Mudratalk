@@ -2705,3 +2705,15 @@ html {
     padding-left: 8%;
   }
 }
+
+.portal-pill.learned-today {
+  background: rgba(63, 145, 98, 0.25);
+  border-color: rgba(114, 214, 155, 0.55);
+  color: #c5f7d8;
+}
+
+.portal-pill.learned-today:hover {
+  background: rgba(184, 79, 108, 0.28);
+  border-color: rgba(243, 167, 187, 0.6);
+  color: #fff6f7;
+}

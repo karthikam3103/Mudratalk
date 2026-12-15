@@ -37,11 +37,19 @@ const mudras = {
 };
 
 
-function MudraLibrary({ authToken, onMarkStudied, initialGroup, initialMudra }) {
+function MudraLibrary({
+  authToken,
+  learnedTodayNames,
+  onMarkStudied,
+  onUnmarkStudied,
+  initialGroup,
+  initialMudra,
+}) {
   const [group, setGroup] = useState(initialGroup === "Samyuta" ? "samyuta" : "asamyuta");
   const [selectedName, setSelectedName] = useState(initialMudra || "");
   const [search, setSearch] = useState("");
   const [studiedFeedback, setStudiedFeedback] = useState("");
+  const lastTapRef = useRef(0);
 
   const groups = {
     asamyuta: [
@@ -101,6 +109,44 @@ function MudraLibrary({ authToken, onMarkStudied, initialGroup, initialMudra }) 
     ([name]) => cleanKey(name) === cleanKey(selectedName)
   )?.[1];
 
+  const isLearnedToday = Boolean(
+    selectedName &&
+      (learnedTodayNames || []).some((n) => n.toLowerCase() === selectedName.toLowerCase())
+  );
+
+  async function handleLearnedButtonClick(event) {
+    if (!selectedName) return;
+    const now = Date.now();
+    const isDoubleAction = event.detail >= 2 || now - lastTapRef.current < 380;
+
+    if (isLearnedToday) {
+      if (isDoubleAction) {
+        lastTapRef.current = 0;
+        const ok = await onUnmarkStudied?.(selectedName);
+        setStudiedFeedback(
+          ok
+            ? `Marked "${selectedName}" as unlearned for today.`
+            : "Could not undo today's entry."
+        );
+      } else {
+        lastTapRef.current = now;
+        setStudiedFeedback("Already learned today — double-click / double-tap to undo.");
+      }
+      return;
+    }
+
+    lastTapRef.current = 0;
+    const ok = await onMarkStudied?.(
+      selectedName,
+      group === "asamyuta" ? "Asamyuta" : "Samyuta"
+    );
+    setStudiedFeedback(
+      ok
+        ? `Saved "${selectedName}" to Today's Report! (Double-click to undo)`
+        : "Already logged today — double-click to undo."
+    );
+  }
+
   return (
     <section id="mudra-library" className="section mudra-library-section">
       <div className="section-heading">
@@ -117,6 +163,8 @@ function MudraLibrary({ authToken, onMarkStudied, initialGroup, initialMudra }) 
             setGroup("asamyuta");
             setSelectedName("");
             setSearch("");
+            setStudiedFeedback("");
+            lastTapRef.current = 0;
           }}
         >
           <span className="tab-pill-icon">✋</span>
@@ -133,6 +181,8 @@ function MudraLibrary({ authToken, onMarkStudied, initialGroup, initialMudra }) 
             setGroup("samyuta");
             setSelectedName("");
             setSearch("");
+            setStudiedFeedback("");
+            lastTapRef.current = 0;
           }}
         >
           <span className="tab-pill-icon">👐</span>
@@ -177,7 +227,11 @@ function MudraLibrary({ authToken, onMarkStudied, initialGroup, initialMudra }) 
           <select
             id="mudra-choice"
             value={selectedName}
-            onChange={(event) => setSelectedName(event.target.value)}
+            onChange={(event) => {
+              setSelectedName(event.target.value);
+              setStudiedFeedback("");
+              lastTapRef.current = 0;
+            }}
           >
             <option value="">Choose a mudra...</option>
             {filteredNames.map((name) => (
@@ -195,7 +249,11 @@ function MudraLibrary({ authToken, onMarkStudied, initialGroup, initialMudra }) 
                   key={name}
                   type="button"
                   className={`quick-tag ${selectedName === name ? "selected" : ""}`}
-                  onClick={() => setSelectedName(name)}
+                  onClick={() => {
+                    setSelectedName(name);
+                    setStudiedFeedback("");
+                    lastTapRef.current = 0;
+                  }}
                 >
                   {name}
                 </button>
@@ -225,18 +283,17 @@ function MudraLibrary({ authToken, onMarkStudied, initialGroup, initialMudra }) 
               {authToken && (
                 <button
                   type="button"
-                  className="portal-pill active"
-                  onClick={async () => {
-                    const ok = await onMarkStudied?.(
-                      selectedName,
-                      group === "asamyuta" ? "Asamyuta" : "Samyuta"
-                    );
-                    setStudiedFeedback(
-                      ok ? `Saved "${selectedName}" to Today's Report!` : "Already logged recently."
-                    );
-                  }}
+                  className={`portal-pill ${isLearnedToday ? "learned-today" : "active"}`}
+                  onClick={handleLearnedButtonClick}
+                  title={
+                    isLearnedToday
+                      ? "Double-click or double-tap to mark as unlearned for today"
+                      : "Click to mark as learned today"
+                  }
                 >
-                  ✓ Mark as Learned Today
+                  {isLearnedToday
+                    ? "✓ Learned Today (Double-tap to undo)"
+                    : "✓ Mark as Learned Today"}
                 </button>
               )}
             </div>
@@ -314,6 +371,7 @@ function App() {
   const [activePortalTab, setActivePortalTab] = useState("");
   const [reportRefreshKey, setReportRefreshKey] = useState(0);
   const [recentLoggedBanner, setRecentLoggedBanner] = useState("");
+  const [learnedTodayNames, setLearnedTodayNames] = useState([]);
   const [jumpMudra, setJumpMudra] = useState(null);
   const loggedCooldownRef = useRef({});
 
@@ -834,6 +892,7 @@ function App() {
     setCurrentUser(null);
     setActivePortalTab("");
     setRecentLoggedBanner("");
+    setLearnedTodayNames([]);
   }, []);
 
   const handleLoginSuccess = useCallback((token, user) => {
@@ -874,6 +933,25 @@ function App() {
     };
   }, [authToken, handleLogout]);
 
+  useEffect(() => {
+    if (!authToken) return;
+    let cancelled = false;
+    fetch(`${API_URL}/api/reports/my?date_filter=today`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.today_logs) {
+          const unique = Array.from(new Set(data.today_logs.map((item) => item.mudra_name)));
+          setLearnedTodayNames(unique);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, reportRefreshKey]);
+
   const logMudraPractice = useCallback(
     async (mudraName, mudraGroup = "Asamyuta", accuracyPct = 100, mode = "camera") => {
       if (!authToken || !mudraName) return false;
@@ -900,12 +978,43 @@ function App() {
         });
         if (!response.ok) return false;
         const data = await response.json();
+        setLearnedTodayNames((prev) =>
+          prev.some((n) => n.toLowerCase() === mudraName.toLowerCase()) ? prev : [...prev, mudraName]
+        );
         if (data.saved) {
           setReportRefreshKey((k) => k + 1);
           setRecentLoggedBanner(`✓ Saved "${mudraName}" to Today's Report`);
           return true;
         }
         return false;
+      } catch {
+        return false;
+      }
+    },
+    [authToken]
+  );
+
+  const unlearnMudraToday = useCallback(
+    async (mudraName) => {
+      if (!authToken || !mudraName) return false;
+      delete loggedCooldownRef.current[`${mudraName}:study`];
+      delete loggedCooldownRef.current[`${mudraName}:camera`];
+
+      try {
+        const response = await fetch(
+          `${API_URL}/api/progress/today?mudra_name=${encodeURIComponent(mudraName)}`,
+          {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${authToken}` },
+          }
+        );
+        if (!response.ok) return false;
+        setLearnedTodayNames((prev) =>
+          prev.filter((n) => n.toLowerCase() !== mudraName.toLowerCase())
+        );
+        setReportRefreshKey((k) => k + 1);
+        setRecentLoggedBanner("");
+        return true;
       } catch {
         return false;
       }
@@ -1270,9 +1379,11 @@ function App() {
       <MudraLibrary
         key={jumpMudra?.ts || "default"}
         authToken={authToken}
+        learnedTodayNames={learnedTodayNames}
         initialGroup={jumpMudra?.group}
         initialMudra={jumpMudra?.name}
         onMarkStudied={(name, groupName) => logMudraPractice(name, groupName, 100, "study")}
+        onUnmarkStudied={(name) => unlearnMudraToday(name)}
       />
 
         <section id="recognize" className="section recognition-section">
