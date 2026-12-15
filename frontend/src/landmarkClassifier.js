@@ -91,236 +91,450 @@ export function classifyLandmarks(lm) {
 
   const wrist = lm[0];
   const thumbTip = lm[4];
-  const thumbIP = lm[3];
   const thumbMCP = lm[2];
 
   const indexTip = lm[8];
+  const indexDIP = lm[7];
   const indexPIP = lm[6];
   const indexMCP = lm[5];
 
   const middleTip = lm[12];
+  const middleDIP = lm[11];
   const middlePIP = lm[10];
   const middleMCP = lm[9];
 
   const ringTip = lm[16];
+  const ringDIP = lm[15];
   const ringPIP = lm[14];
   const ringMCP = lm[13];
 
   const pinkyTip = lm[20];
+  const pinkyDIP = lm[19];
   const pinkyPIP = lm[18];
   const pinkyMCP = lm[17];
 
-  // Palm reference scale (wrist to middle MCP)
   const palmScale = Math.max(0.001, dist2d(wrist, middleMCP));
 
-  // Scale-invariant finger extension: checks ratio of Tip-to-MCP vs PIP-to-MCP
-  // Straight finger has tip-to-mcp distance roughly 1.4x to 2.6x the proximal phalanx.
-  // Curled finger has tip curled down toward palm, dropping below 1.25x.
-  const testFinger = (tip, pip, mcp) => {
+  const analyzeFinger = (tip, dip, pip, mcp) => {
     const phalanx = Math.max(0.0001, dist2d(pip, mcp));
-    const tipMcp = dist2d(tip, mcp);
+    const tipMcpRatio = dist2d(tip, mcp) / phalanx;
     const tipWrist = dist2d(tip, wrist);
-    const pipWrist = dist2d(pip, wrist);
+    const pipWrist = Math.max(0.0001, dist2d(pip, wrist));
+    const mcpWrist = Math.max(0.0001, dist2d(mcp, wrist));
+    const tipWristRatio = tipWrist / pipWrist;
+    const pipAngle = angleBetween(tip, pip, mcp);
+    const dipAngle = angleBetween(tip, dip, pip);
 
-    const isExtended = tipMcp / phalanx > 1.28 && tipWrist > pipWrist * 0.98;
-    const isCurled = tipMcp / phalanx <= 1.25 || tipWrist < pipWrist * 0.95;
-    return { isExtended, isCurled };
+    const isExtended = tipMcpRatio > 1.24 && tipWristRatio > 0.96;
+    const isStraight = isExtended && pipAngle >= 150 && tipWristRatio > 1.01;
+    const isBentHook =
+      pipAngle >= 90 && pipAngle < 150 && tipWrist > mcpWrist * 0.88;
+    const isCurled = tipMcpRatio <= 1.25 || tipWristRatio < 0.95;
+
+    return {
+      isExtended,
+      isStraight,
+      isBentHook,
+      isCurled,
+      pipAngle,
+      dipAngle,
+      tipWrist,
+      tipWristRatio,
+    };
   };
 
-  const index = testFinger(indexTip, indexPIP, indexMCP);
-  const middle = testFinger(middleTip, middlePIP, middleMCP);
-  const ring = testFinger(ringTip, ringPIP, ringMCP);
-  const pinky = testFinger(pinkyTip, pinkyPIP, pinkyMCP);
+  const index = analyzeFinger(indexTip, indexDIP, indexPIP, indexMCP);
+  const middle = analyzeFinger(middleTip, middleDIP, middlePIP, middleMCP);
+  const ring = analyzeFinger(ringTip, ringDIP, ringPIP, ringMCP);
+  const pinky = analyzeFinger(pinkyTip, pinkyDIP, pinkyPIP, pinkyMCP);
 
-  // Thumb analysis
-  // Angle between thumb axis and index MCP axis from wrist
   const thumbAngle = angleBetween(thumbTip, wrist, indexMCP);
   const thumbToIndexMCP = dist2d(thumbTip, indexMCP) / palmScale;
+  const thumbToRingMCP = dist2d(thumbTip, ringMCP) / palmScale;
   const thumbExtendedWide = thumbAngle > 28 || thumbToIndexMCP > 0.48;
 
-  // Inter-finger pinches (normalized by palmScale)
   const thumbIndexDist = dist2d(thumbTip, indexTip) / palmScale;
   const thumbMiddleDist = dist2d(thumbTip, middleTip) / palmScale;
   const thumbRingDist = dist2d(thumbTip, ringTip) / palmScale;
   const thumbPinkyDist = dist2d(thumbTip, pinkyTip) / palmScale;
 
-  // Inter-finger spreads
   const indexMiddleSpread = dist2d(indexTip, middleTip) / palmScale;
   const middleRingSpread = dist2d(middleTip, ringTip) / palmScale;
   const ringPinkySpread = dist2d(ringTip, pinkyTip) / palmScale;
 
   // ----------------------------------------------------
-  // GESTURE MATCHING RULES (Prioritized Order)
+  // GESTURE MATCHING RULES FOR ALL 28 ASAMYUTA MUDRAS
   // ----------------------------------------------------
 
-  // 1. Mukula (Flower Bud): ALL 5 fingertips meet and touch together at one point
-  const allTipsClose =
-    thumbIndexDist < 0.38 &&
-    thumbMiddleDist < 0.40 &&
-    thumbRingDist < 0.40 &&
-    thumbPinkyDist < 0.46;
-
-  if (allTipsClose && dist2d(middleTip, wrist) > palmScale * 0.70) {
+  // 1. Mukula: All 5 fingertips meet together at one point
+  if (
+    thumbIndexDist < 0.40 &&
+    thumbMiddleDist < 0.42 &&
+    thumbRingDist < 0.44 &&
+    thumbPinkyDist < 0.52 &&
+    middle.tipWrist > palmScale * 0.72
+  ) {
     return {
-      mudra: "Mukulam",
-      confidence: 0.99,
-      recognized: true,
-      meaning: "Flower bud — blooming lotus, eating, prayer, or offering.",
-    };
-  }
-
-  // 2. Hamsasya (Swan Beak): Thumb & Index tips touch, Middle/Ring/Pinky extended
-  if (thumbIndexDist < 0.32 && middle.isExtended && ring.isExtended && pinky.isExtended) {
-    return {
-      mudra: "Hamsasyam",
+      mudra: "Mukula",
       confidence: 0.98,
       recognized: true,
-      meaning: "Swan's beak — pearls, drawing, or delicate touch.",
+      meaning: "Flower bud — all five fingertips brought together at one point.",
     };
   }
 
-  // 3. Mayura (Peacock): Thumb & Ring tips touch, Index/Middle/Pinky extended
-  if (thumbRingDist < 0.35 && index.isExtended && middle.isExtended && pinky.isExtended) {
+  // 2. Tamrachuda: Rooster crest formed by raising & hooking only the index finger
+  if (
+    index.isBentHook &&
+    index.tipWristRatio > 1.06 &&
+    middle.isCurled &&
+    ring.isCurled &&
+    pinky.isCurled &&
+    thumbMiddleDist < 0.62
+  ) {
+    return {
+      mudra: "Tamrachuda",
+      confidence: 0.95,
+      recognized: true,
+      meaning: "Rooster gesture — index finger raised and curved like a crest.",
+    };
+  }
+
+  // 3. Hamsasya: Thumb & Index tips touch; Middle, Ring, Pinky extended
+  if (
+    thumbIndexDist < 0.34 &&
+    thumbMiddleDist >= 0.40 &&
+    middle.isExtended &&
+    ring.isExtended &&
+    pinky.isExtended
+  ) {
+    return {
+      mudra: "Hamsasya",
+      confidence: 0.98,
+      recognized: true,
+      meaning: "Swan's beak — thumb and index fingertips joined, other fingers open.",
+    };
+  }
+
+  // 4. Katakamukha: Thumb meets Index & Middle tips; Ring & Pinky extended
+  if (
+    thumbIndexDist < 0.42 &&
+    thumbMiddleDist < 0.46 &&
+    ring.isExtended &&
+    pinky.isExtended
+  ) {
+    return {
+      mudra: "Katakamukha",
+      confidence: 0.96,
+      recognized: true,
+      meaning: "Bracelet opening — thumb joins index and middle while ring and little rise.",
+    };
+  }
+
+  // 5. Bhramara: Thumb & Middle tips join; Index curled inward; Ring & Pinky extended
+  if (
+    thumbMiddleDist < 0.40 &&
+    index.isCurled &&
+    ring.isExtended &&
+    pinky.isExtended
+  ) {
+    return {
+      mudra: "Bhramara",
+      confidence: 0.96,
+      recognized: true,
+      meaning: "Bee gesture — index curled, middle meets thumb, ring and pinky extended.",
+    };
+  }
+
+  // 6. Mayura: Thumb & Ring tips touch; Index, Middle, Pinky extended
+  if (
+    thumbRingDist < 0.36 &&
+    index.isExtended &&
+    middle.isExtended &&
+    pinky.isExtended
+  ) {
     return {
       mudra: "Mayura",
       confidence: 0.98,
       recognized: true,
-      meaning: "Peacock — elegance, applying sacred tilak, or peacock feathers.",
+      meaning: "Peacock — ring fingertip touches thumb while other three extend.",
     };
   }
 
-  // 4. Simhamukha (Lion Face): Thumb touches Middle & Ring tips; Index & Pinky extended
-  if (thumbMiddleDist < 0.42 && thumbRingDist < 0.42 && index.isExtended && pinky.isExtended && !middle.isExtended && !ring.isExtended) {
+  // 7. Simhamukha: Thumb touches Middle & Ring tips; Index & Pinky extended
+  if (
+    thumbMiddleDist < 0.45 &&
+    thumbRingDist < 0.45 &&
+    index.isExtended &&
+    pinky.isExtended &&
+    !middle.isExtended &&
+    !ring.isExtended
+  ) {
     return {
-      mudra: "Simhamukham",
+      mudra: "Simhamukha",
       confidence: 0.97,
       recognized: true,
-      meaning: "Lion's face — strength, courage, or offering.",
+      meaning: "Lion's face — middle and ring tips touch thumb, outer fingers extended.",
     };
   }
 
-  // 5. Kapittha: Index finger curled tightly over thumb tip; middle, ring, pinky curled
+  // 8. Closed fist variants: Kapittha -> Shikhara -> Mushti
   if (index.isCurled && middle.isCurled && ring.isCurled && pinky.isCurled) {
-    const thumbPointingUp = thumbTip.y < thumbMCP.y && dist2d(thumbTip, wrist) > palmScale * 0.88;
-    if (thumbPointingUp) {
+    const thumbRaised =
+      thumbTip.y < thumbMCP.y && dist2d(thumbTip, wrist) > palmScale * 0.84;
+
+    if (thumbRaised && thumbIndexDist < 0.40) {
       return {
-        mudra: "Sikharam",
-        confidence: 0.98,
+        mudra: "Kapittha",
+        confidence: 0.96,
         recognized: true,
-        meaning: "Peak / Spire — pillar, bow, or Lord Shiva.",
+        meaning: "Wood apple — index finger bent over the tip of the raised thumb.",
       };
     }
-    // Mushti: Full tight fist
+
+    if (thumbRaised) {
+      return {
+        mudra: "Shikhara",
+        confidence: 0.98,
+        recognized: true,
+        meaning: "Spire / peak — closed fist with thumb raised straight upward.",
+      };
+    }
+
     return {
       mudra: "Mushti",
       confidence: 0.97,
       recognized: true,
-      meaning: "Fist — firmness, strength, or holding weapons.",
+      meaning: "Fist — all four fingers tightly curled with thumb wrapped across.",
     };
   }
 
-  // 6. Index Finger Only: Suchi vs Chandrakala
+  // 9. Index finger only extended: Chandrakala vs Suchi
   if (index.isExtended && middle.isCurled && ring.isCurled && pinky.isCurled) {
     if (thumbExtendedWide) {
       return {
         mudra: "Chandrakala",
         confidence: 0.98,
         recognized: true,
-        meaning: "Crescent moon — denotes the moon in Shiva's crown.",
+        meaning: "Crescent moon — index extended upward with thumb stretched wide.",
       };
     }
     return {
       mudra: "Suchi",
       confidence: 0.98,
       recognized: true,
-      meaning: "Needle — pointing, showing one, or the supreme truth.",
+      meaning: "Needle — index finger pointing upward with remaining fingers curled.",
     };
   }
 
-  // 7. Two Fingers Extended: Kartarimukha (Scissors) vs Ardhapataka
+  // 10. Two fingers extended: Kartarimukha (V) vs Ardhapataka (together)
   if (index.isExtended && middle.isExtended && ring.isCurled && pinky.isCurled) {
-    // If index and middle fingers are spread open in a distinct "V" -> Kartarimukha
-    if (indexMiddleSpread > 0.32) {
+    if (indexMiddleSpread > 0.30) {
       return {
-        mudra: "Katrimukha",
+        mudra: "Kartarimukha",
         confidence: 0.98,
         recognized: true,
-        meaning: "Scissors — separation, lightning, or opposition.",
+        meaning: "Scissors face — index and middle fingers spread apart in a V.",
       };
     }
-    // If index and middle fingers are held straight together -> Ardhapataka
     return {
-      mudra: "Ardhapathaka",
+      mudra: "Ardhapataka",
       confidence: 0.97,
       recognized: true,
-      meaning: "Half-flag — flag, knife, or two entities.",
+      meaning: "Half-flag — index and middle straight together, ring and pinky curled.",
     };
   }
 
-  // 8. Trishulam: Index, Middle, Ring extended; Pinky and Thumb folded
-  if (index.isExtended && middle.isExtended && ring.isExtended && pinky.isCurled) {
+  // 11. Sandamsha & Padmakosha (hollow lotus-cup variants with all fingers cupped forward)
+  const threeMiddleCurved =
+    index.pipAngle < 155 &&
+    middle.pipAngle < 155 &&
+    ring.pipAngle < 155 &&
+    middle.tipWrist > palmScale * 0.90;
+
+  if (
+    threeMiddleCurved &&
+    thumbIndexDist >= 0.40 &&
+    thumbIndexDist < 0.78 &&
+    thumbMiddleDist < 0.82 &&
+    thumbRingDist < 0.90
+  ) {
     return {
-      mudra: "Trishulam",
-      confidence: 0.96,
+      mudra: "Sandamsha",
+      confidence: 0.93,
       recognized: true,
-      meaning: "Trident — weapon of Lord Shiva, trinity.",
+      meaning: "Pincers — cupped fingertips gently drawn closer toward the thumb.",
     };
   }
 
-  // 9. Tripataka: Index, Middle, Pinky extended; Ring finger bent down
-  if (index.isExtended && middle.isExtended && ring.isCurled && pinky.isExtended) {
+  if (
+    threeMiddleCurved &&
+    pinky.pipAngle < 162 &&
+    thumbIndexDist >= 0.48 &&
+    indexMiddleSpread > 0.22 &&
+    middleRingSpread > 0.20
+  ) {
     return {
-      mudra: "Tripathaka",
+      mudra: "Padmakosha",
+      confidence: 0.94,
+      recognized: true,
+      meaning: "Lotus bud — five separated fingers softly curved inward into a cup.",
+    };
+  }
+
+  // 12. Shukatunda: Index curved & Ring bent downward; Middle & Pinky upright
+  if (
+    index.isBentHook &&
+    middle.isExtended &&
+    (ring.isCurled || ring.isBentHook) &&
+    pinky.isExtended
+  ) {
+    return {
+      mudra: "Shukatunda",
+      confidence: 0.94,
+      recognized: true,
+      meaning: "Parrot's beak — both index and ring fingers bent down from Arala.",
+    };
+  }
+
+  // 13. Arala: Index curved inward like a bow; Middle, Ring, Pinky straight
+  if (
+    (index.isBentHook || index.isCurled) &&
+    middle.isExtended &&
+    ring.isExtended &&
+    pinky.isExtended
+  ) {
+    return {
+      mudra: "Arala",
+      confidence: 0.95,
+      recognized: true,
+      meaning: "Bent gesture — index finger curved inward while other three stand straight.",
+    };
+  }
+
+  // 14. Ring finger curled/tucked while Index, Middle, Pinky extend: Kangula vs Tripataka
+  if (index.isExtended && middle.isExtended && ring.isCurled && pinky.isExtended) {
+    if (thumbExtendedWide || ringPinkySpread > 0.28 || middle.pipAngle < 154) {
+      return {
+        mudra: "Kangula",
+        confidence: 0.94,
+        recognized: true,
+        meaning: "Bell gesture — ring finger curled inward with outer fingers softly spread.",
+      };
+    }
+    return {
+      mudra: "Tripataka",
       confidence: 0.98,
       recognized: true,
-      meaning: "Three-part flag — crown, thunderbolt, or tree.",
+      meaning: "Three-part flag — ring finger bent down while index, middle, pinky stay straight.",
     };
   }
 
-  // 10. All 4 Fingers Extended: Alapadma, Ardhachandra, Pataka
-  if (index.isExtended && middle.isExtended && ring.isExtended && pinky.isExtended) {
-    const isSpreadWide = indexMiddleSpread > 0.30 || middleRingSpread > 0.30 || ringPinkySpread > 0.30;
-
-    // Alapadma: All fingers are open and spread apart widely like an open flower
-    if (isSpreadWide) {
+  // 15. Three middle fingers extended: Chatura vs Trishula
+  if (index.isExtended && middle.isExtended && ring.isExtended) {
+    if (
+      !pinky.isCurled &&
+      !thumbExtendedWide &&
+      thumbToRingMCP < 0.52 &&
+      ringPinkySpread > 0.22
+    ) {
       return {
-        mudra: "Alapadmam",
-        confidence: 0.98,
+        mudra: "Chatura",
+        confidence: 0.94,
         recognized: true,
-        meaning: "Full-bloomed lotus — beauty, blossoming, circular motion.",
+        meaning: "Clever gesture — thumb tucked at ring base, three middle out, pinky raised.",
       };
     }
 
-    // Ardhachandra: Fingers together, Thumb stretched OUTWARD at wide angle forming half-moon
-    if (thumbExtendedWide) {
+    if (pinky.isCurled) {
       return {
-        mudra: "Ardhachandran",
-        confidence: 0.98,
+        mudra: "Trishula",
+        confidence: 0.96,
         recognized: true,
-        meaning: "Half-moon — meditation, waist, consecration.",
+        meaning: "Trident — index, middle, and ring extended with pinky and thumb folded.",
       };
     }
+  }
 
-    // Pataka: Fingers together, Thumb bent/folded against palm
+  // 16. Hamsapaksha: Thumb & Pinky open while three middle fingers arch forward slightly
+  if (
+    pinky.isExtended &&
+    thumbExtendedWide &&
+    !middle.isCurled &&
+    !ring.isCurled &&
+    (index.pipAngle < 158 || middle.pipAngle < 158 || ring.pipAngle < 158)
+  ) {
     return {
-      mudra: "Pathaka",
-      confidence: 0.99,
+      mudra: "Hamsapaksha",
+      confidence: 0.94,
       recognized: true,
-      meaning: "Flag — beginning of dance, clouds, forest, or open door.",
+      meaning: "Swan's wing — thumb and pinky open with three middle fingers softly arched.",
     };
   }
 
-  // 11. Mrigasirsha: Pinky & Thumb extended wide, middle three curled
-  if (pinky.isExtended && !middle.isExtended && !ring.isExtended && thumbExtendedWide) {
+  // 17. Mrigashirsha: Pinky & Thumb extended wide; three middle fingers curled
+  if (
+    pinky.isExtended &&
+    !middle.isExtended &&
+    !ring.isExtended &&
+    thumbExtendedWide
+  ) {
     return {
-      mudra: "Mrigasirsha",
+      mudra: "Mrigashirsha",
       confidence: 0.97,
       recognized: true,
-      meaning: "Deer's head — deer, gentle touch, or playing the flute.",
+      meaning: "Deer's head — thumb and pinky extended, three middle fingers bent forward.",
     };
   }
 
-  // If no well-known mudra pattern matches, return unrecognized (avoids false positives)
+  // 18. All 4 fingers extended: Alapadma, Ardhachandra, Sarpashirsha, Pataka
+  if (index.isExtended && middle.isExtended && ring.isExtended && pinky.isExtended) {
+    const isSpreadWide =
+      indexMiddleSpread > 0.30 ||
+      middleRingSpread > 0.30 ||
+      ringPinkySpread > 0.30;
+
+    if (isSpreadWide) {
+      return {
+        mudra: "Alapadma",
+        confidence: 0.98,
+        recognized: true,
+        meaning: "Full-bloomed lotus — all fingers open and spread apart widely.",
+      };
+    }
+
+    if (thumbExtendedWide) {
+      return {
+        mudra: "Ardhachandra",
+        confidence: 0.98,
+        recognized: true,
+        meaning: "Half-moon — four fingers together with thumb stretched outward.",
+      };
+    }
+
+    const fingertipsCupped =
+      index.dipAngle < 160 ||
+      middle.dipAngle < 160 ||
+      ring.dipAngle < 160 ||
+      index.pipAngle < 160 ||
+      middle.pipAngle < 160;
+
+    if (fingertipsCupped) {
+      return {
+        mudra: "Sarpashirsha",
+        confidence: 0.95,
+        recognized: true,
+        meaning: "Snake hood — fingers together with palm hollowed and fingertips curved inward.",
+      };
+    }
+
+    return {
+      mudra: "Pataka",
+      confidence: 0.99,
+      recognized: true,
+      meaning: "Flag — all four fingers straight together with thumb bent inward.",
+    };
+  }
+
   return {
     mudra: "Unknown Pose",
     confidence: 0.0,
@@ -349,11 +563,10 @@ export function classifyDoubleHands(leftLm, rightLm) {
   const rightClass = classifyLandmarks(rightLm);
 
   // 1. Anjali (Namaste / Prayer): Both palms flat (Pataka) touching palms & fingertips
-  if (
-    (leftClass.mudra === "Pathaka" || leftClass.mudra === "Ardhachandran") &&
-    (rightClass.mudra === "Pathaka" || rightClass.mudra === "Ardhachandran") &&
-    tipDist < 0.20
-  ) {
+  const leftIsFlat = leftClass.mudra === "Pataka" || leftClass.mudra === "Ardhachandra";
+  const rightIsFlat = rightClass.mudra === "Pataka" || rightClass.mudra === "Ardhachandra";
+
+  if (leftIsFlat && rightIsFlat && tipDist < 0.20) {
     return {
       mudra: "Anjali",
       confidence: 0.99,
@@ -363,10 +576,8 @@ export function classifyDoubleHands(leftLm, rightLm) {
   }
 
   // 2. Shivalinga: One hand in Shikhara (fist with thumb up) resting on top of flat palm
-  const leftIsShik = leftClass.mudra === "Sikharam";
-  const rightIsShik = rightClass.mudra === "Sikharam";
-  const leftIsFlat = leftClass.mudra === "Pathaka" || leftClass.mudra === "Ardhachandran";
-  const rightIsFlat = rightClass.mudra === "Pathaka" || rightClass.mudra === "Ardhachandran";
+  const leftIsShik = leftClass.mudra === "Shikhara";
+  const rightIsShik = rightClass.mudra === "Shikhara";
 
   if ((leftIsShik && rightIsFlat) || (rightIsShik && leftIsFlat)) {
     return {
@@ -378,9 +589,9 @@ export function classifyDoubleHands(leftLm, rightLm) {
   }
 
   // 3. Svastika: Both hands in Pataka crossed at wrists
-  if (leftClass.mudra === "Pathaka" && rightClass.mudra === "Pathaka" && wristDist < 0.18) {
+  if (leftClass.mudra === "Pataka" && rightClass.mudra === "Pataka" && wristDist < 0.18) {
     return {
-      mudra: "Swastikam",
+      mudra: "Svastika",
       confidence: 0.97,
       recognized: true,
       meaning: "Auspicious cross — clouds, sky, or praise.",
