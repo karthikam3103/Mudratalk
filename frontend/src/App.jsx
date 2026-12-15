@@ -1225,32 +1225,50 @@ function App() {
     };
   }, []);
 
-  const startCamera = useCallback(async () => {
+  const startCamera = useCallback(async (isManual = false) => {
     setCameraError("");
+    if (isManual === true) {
+      cameraPageActive.current = true;
+    }
 
     if (streamRef.current || cameraStarting.current) return;
 
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError(
-        "Camera access is unavailable. Please use a supported browser."
+        "Camera access is unavailable. Please use HTTPS or a supported browser."
       );
       return;
     }
 
     cameraStarting.current = true;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: "user",
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-        audio: false,
-      });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: "user",
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        });
+      } catch (constraintErr) {
+        if (
+          constraintErr?.name === "OverconstrainedError" ||
+          constraintErr?.name === "NotFoundError"
+        ) {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false,
+          });
+        } else {
+          throw constraintErr;
+        }
+      }
 
       // The permission prompt can outlast the time the user spends on this
       // section. Do not keep a stream that arrived after they left it.
-      if (!cameraPageActive.current) {
+      if (!cameraPageActive.current && isManual !== true) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
@@ -1316,6 +1334,11 @@ function App() {
 
   // Turn the camera on only while the Recognition section is visible.
   useEffect(() => {
+    if (!authToken || !currentUser || activePortalTab) {
+      cameraPageActive.current = false;
+      return undefined;
+    }
+
     const cameraPage = document.getElementById("recognize");
     if (!cameraPage) return undefined;
 
@@ -1325,13 +1348,13 @@ function App() {
         cameraPageActive.current = isActive;
 
         if (isActive) {
-          startCamera();
+          startCamera(false);
         } else {
           setIsCollecting(false);
           stopCamera();
         }
       },
-      { threshold: 0.2 }
+      { threshold: 0.1 }
     );
 
     observer.observe(cameraPage);
@@ -1340,7 +1363,7 @@ function App() {
       observer.disconnect();
       stopCamera();
     };
-  }, [startCamera, stopCamera]);
+  }, [authToken, currentUser, activePortalTab, startCamera, stopCamera]);
 
   // Capture one labeled training example with the selected mudra.
   async function captureImage() {
@@ -2257,8 +2280,9 @@ function App() {
               <div className="camera-actions">
                 {!cameraOn ? (
                   <button
+                    type="button"
                     className="primary-button"
-                    onClick={startCamera}
+                    onClick={() => startCamera(true)}
                   >
                     Start camera →
                   </button>
