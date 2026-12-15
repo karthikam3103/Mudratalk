@@ -2681,3 +2681,27 @@ html {
     display: none !important;
   }
 }
+
+/* Fix browser autofill white background & Show/Hide button contrast */
+.portal-field input:-webkit-autofill,
+.portal-field input:-webkit-autofill:hover,
+.portal-field input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #170a10 inset !important;
+  -webkit-text-fill-color: #fff6f7 !important;
+  caret-color: #fff6f7;
+  transition: background-color 5000s ease-in-out 0s;
+}
+
+.password-toggle-btn {
+  background: #2e1521;
+  color: #f7dce4;
+  z-index: 2;
+}
+
+/* Position login card cleanly to the left on wide screens so the dancer stays visible */
+@media (min-width: 901px) {
+  .login-screen {
+    justify-items: start;
+    padding-left: 8%;
+  }
+}
