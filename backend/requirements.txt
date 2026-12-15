@@ -7,4 +7,5 @@ opencv-python
 scikit-learn
 mediapipe
 requests
+edge-tts
 tensorflow==2.21.0

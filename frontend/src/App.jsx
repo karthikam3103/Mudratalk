@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
 import mudraImages from "./mudras.json";
+import mudraDetails from "./mudraDetails.json";
 import mudraTranslations from "./mudraTranslations.json";
 import { drawHandSkeleton, classifyLandmarks, classifyDoubleHands } from "./landmarkClassifier";
 import {
@@ -46,6 +47,22 @@ const TRANSLATION_LANGUAGES = [
   { label: "Malayalam", lang: "ml-IN", fallbacks: ["ml"] },
 ];
 
+const MEANING_LANGUAGES = [
+  { code: "en", label: "English", lang: "en-IN", fallbacks: ["en-US", "en-GB", "en"] },
+  { code: "kn", label: "Kannada", lang: "kn-IN", fallbacks: ["kn"] },
+  { code: "hi", label: "Hindi", lang: "hi-IN", fallbacks: ["hi"] },
+  { code: "ta", label: "Tamil", lang: "ta-IN", fallbacks: ["ta"] },
+  { code: "te", label: "Telugu", lang: "te-IN", fallbacks: ["te"] },
+  { code: "ml", label: "Malayalam", lang: "ml-IN", fallbacks: ["ml"] },
+];
+
+const SINGLE_HAND_DETAILS = mudraDetails.filter((item) =>
+  item.category?.startsWith("Asamyuta")
+);
+const DOUBLE_HAND_DETAILS = mudraDetails.filter((item) =>
+  item.category?.startsWith("Samyuta")
+);
+
 const RECOGNITION_IMAGE_ALIASES = {
   pathaka: "Pataka",
   tripathaka: "Tripataka",
@@ -81,6 +98,47 @@ const RECOGNITION_IMAGE_ALIASES = {
   berunda: "Bherunda",
 };
 
+const SINGLE_HAND_MUDRAS = [
+  "Pataka", "Tripataka", "Ardhapataka", "Kartarimukha",
+  "Mayura", "Ardhachandra", "Arala", "Shukatunda",
+  "Mushti", "Shikhara", "Kapittha", "Katakamukha",
+  "Suchi", "Chandrakala", "Padmakosha", "Sarpashirsha",
+  "Mrigashirsha", "Simhamukha", "Kangula", "Alapadma",
+  "Chatura", "Bhramara", "Hamsasya", "Hamsapaksha",
+  "Sandamsha", "Mukula", "Tamrachuda", "Trishula",
+];
+
+const SIMILAR_MUDRAS = {
+  Pataka: ["Ardhachandra", "Alapadma", "Tripataka", "Ardhapataka"],
+  Ardhachandra: ["Pataka", "Alapadma", "Chandrakala", "Mrigashirsha"],
+  Alapadma: ["Pataka", "Ardhachandra", "Padmakosha", "Hamsapaksha"],
+  Tripataka: ["Pataka", "Ardhapataka", "Kartarimukha", "Mayura"],
+  Ardhapataka: ["Kartarimukha", "Tripataka", "Pataka", "Suchi"],
+  Kartarimukha: ["Ardhapataka", "Tripataka", "Trishula", "Simhamukha"],
+  Suchi: ["Chandrakala", "Shikhara", "Katakamukha", "Kapittha"],
+  Chandrakala: ["Suchi", "Ardhachandra", "Mrigashirsha", "Shikhara"],
+  Mushti: ["Shikhara", "Kapittha", "Mukula", "Padmakosha"],
+  Shikhara: ["Mushti", "Kapittha", "Suchi", "Chandrakala"],
+  Mukula: ["Hamsasya", "Sandamsha", "Padmakosha", "Mushti"],
+  Hamsasya: ["Mayura", "Mukula", "Sandamsha", "Katakamukha"],
+  Mayura: ["Hamsasya", "Tripataka", "Simhamukha", "Kangula"],
+  Trishula: ["Tripataka", "Kartarimukha", "Ardhapataka", "Alapadma"],
+  Mrigashirsha: ["Simhamukha", "Chandrakala", "Ardhachandra", "Hamsapaksha"],
+  Simhamukha: ["Mrigashirsha", "Mayura", "Kartarimukha", "Kapittha"],
+};
+
+function buildOrderedSuggestions(currentCanonicalName) {
+  const priority = SIMILAR_MUDRAS[currentCanonicalName] || [];
+  const seen = new Set();
+  const ordered = [];
+  for (const name of [...priority, ...SINGLE_HAND_MUDRAS]) {
+    if (name === currentCanonicalName || seen.has(name)) continue;
+    seen.add(name);
+    ordered.push(name);
+  }
+  return ordered;
+}
+
 function findReferenceMudra(rawName) {
   if (!rawName || typeof rawName !== "string") return null;
   const trimmed = rawName.trim();
@@ -100,6 +158,294 @@ function findReferenceMudra(rawName) {
 }
 
 
+function pickBestWebVoice(voices, item) {
+  const wantedTags = [item.lang, ...item.fallbacks].map((tag) => tag.toLowerCase());
+  const shortLang = item.lang.split("-")[0].toLowerCase();
+  const candidates = voices.filter(
+    (v) =>
+      wantedTags.includes((v.lang || "").toLowerCase()) ||
+      (v.lang || "").toLowerCase().startsWith(shortLang)
+  );
+  if (!candidates.length) return null;
+
+  const naturalKeywords = ["natural", "neural", "enhanced", "premium", "google", "siri", "neerja", "swara", "sapna"];
+  const scoreVoice = (voice) => {
+    const name = (voice.name || "").toLowerCase();
+    const lang = (voice.lang || "").toLowerCase();
+    let score = wantedTags.includes(lang) ? 10 : 5;
+    if (naturalKeywords.some((kw) => name.includes(kw))) score += 20;
+    if (!voice.localService) score += 4;
+    return score;
+  };
+  return [...candidates].sort((a, b) => scoreVoice(b) - scoreVoice(a))[0];
+}
+
+function stripBracketedEnglishForSpeech(text, langCode) {
+  if (!text) return "";
+  const cleaned =
+    langCode && langCode !== "en"
+      ? String(text).replace(/\s*\([^)]*[A-Za-z][^)]*\)/g, "")
+      : String(text);
+  return cleaned.replace(/\s{2,}/g, " ").trim();
+}
+
+function splitSentencesWithPause(paragraph, sentencePauseMs = 460, endPauseMs = 620) {
+  if (!paragraph || !paragraph.trim()) return [];
+  const parts = paragraph
+    .trim()
+    .split(/(?<=[.।!?])\s+|\n+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return parts.map((part, idx) => ({
+    text: part,
+    pauseAfterMs: idx === parts.length - 1 ? endPauseMs : sentencePauseMs,
+  }));
+}
+
+function useSpeechPlayback(apiUrl, authToken) {
+  const [speakingLang, setSpeakingLang] = useState("");
+  const [speechNotice, setSpeechNotice] = useState("");
+  const speechRequestIdRef = useRef(0);
+  const speechTimerRef = useRef(null);
+  const speechWatchdogRef = useRef(null);
+  const activeUtteranceRef = useRef(null);
+  const activeAudioRef = useRef(null);
+  const activeAudioUrlRef = useRef("");
+
+  const stopAllSpeech = useCallback(() => {
+    speechRequestIdRef.current += 1;
+    if (speechTimerRef.current) {
+      window.clearTimeout(speechTimerRef.current);
+      speechTimerRef.current = null;
+    }
+    if (speechWatchdogRef.current) {
+      window.clearInterval(speechWatchdogRef.current);
+      speechWatchdogRef.current = null;
+    }
+    activeUtteranceRef.current = null;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    if (activeAudioRef.current) {
+      activeAudioRef.current.onended = null;
+      activeAudioRef.current.onerror = null;
+      activeAudioRef.current.pause();
+      activeAudioRef.current.removeAttribute("src");
+      activeAudioRef.current.load();
+    }
+    if (activeAudioUrlRef.current) {
+      URL.revokeObjectURL(activeAudioUrlRef.current);
+      activeAudioUrlRef.current = "";
+    }
+    setSpeakingLang("");
+  }, []);
+
+  useEffect(() => () => stopAllSpeech(), [stopAllSpeech]);
+
+  const fetchBackendTtsBlob = useCallback(
+    async (shortLang, segmentText) => {
+      const response = await fetch(
+        `${apiUrl}/api/tts?lang=${encodeURIComponent(shortLang)}&text=${encodeURIComponent(segmentText)}`,
+        { headers: { Authorization: `Bearer ${authToken}` } }
+      );
+      if (!response.ok) throw new Error("TTS failed");
+      return response.blob();
+    },
+    [apiUrl, authToken]
+  );
+
+  const playWebSpeechSequence = useCallback(
+    (item, segments, startIndex, reqId, speechRate, onFallbackBackend) => {
+      const hasSpeechApi = typeof window !== "undefined" && "speechSynthesis" in window;
+      const voices = hasSpeechApi ? window.speechSynthesis.getVoices?.() || [] : [];
+      const matchedVoice = pickBestWebVoice(voices, item);
+
+      if (!hasSpeechApi || !matchedVoice) {
+        if (onFallbackBackend) {
+          onFallbackBackend(startIndex);
+        } else if (speechRequestIdRef.current === reqId) {
+          stopAllSpeech();
+          setSpeechNotice(`No ${item.label} voice is available on this browser.`);
+        }
+        return;
+      }
+
+      if (speechRequestIdRef.current === reqId) setSpeakingLang(item.label);
+
+      // Keep Chrome/macOS speechSynthesis awake during multi-segment reading.
+      if (speechWatchdogRef.current) window.clearInterval(speechWatchdogRef.current);
+      speechWatchdogRef.current = window.setInterval(() => {
+        if (speechRequestIdRef.current !== reqId) return;
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+      }, 3000);
+
+      const playSegment = (index) => {
+        if (speechRequestIdRef.current !== reqId) return;
+        if (index >= segments.length) {
+          stopAllSpeech();
+          return;
+        }
+
+        const current = segments[index];
+        const utterance = new SpeechSynthesisUtterance(current.text);
+        activeUtteranceRef.current = utterance;
+        utterance.lang = item.lang;
+        utterance.voice = matchedVoice;
+        utterance.rate = speechRate;
+
+        utterance.onend = () => {
+          if (speechRequestIdRef.current !== reqId) return;
+          activeUtteranceRef.current = null;
+          if (index + 1 >= segments.length) {
+            stopAllSpeech();
+            return;
+          }
+          speechTimerRef.current = window.setTimeout(() => {
+            playSegment(index + 1);
+          }, current.pauseAfterMs);
+        };
+
+        utterance.onerror = (event) => {
+          if (speechRequestIdRef.current !== reqId) return;
+          activeUtteranceRef.current = null;
+          if (event?.error === "canceled" || event?.error === "interrupted") return;
+          if (onFallbackBackend) {
+            onFallbackBackend(index);
+          } else {
+            stopAllSpeech();
+            setSpeechNotice(`Could not play ${item.label} audio.`);
+          }
+        };
+
+        window.speechSynthesis.speak(utterance);
+      };
+
+      // Short delay after cancel() prevents Chrome/Brave from dropping the first utterance.
+      speechTimerRef.current = window.setTimeout(() => {
+        playSegment(startIndex);
+      }, 60);
+    },
+    [stopAllSpeech]
+  );
+
+  const playBackendSequence = useCallback(
+    async (item, segments, startIndex, reqId, audioRate, speechRate) => {
+      if (!apiUrl || !authToken) {
+        playWebSpeechSequence(item, segments, startIndex, reqId, speechRate, null);
+        return;
+      }
+
+      const shortLang = item.lang.split("-")[0];
+      if (speechRequestIdRef.current === reqId) setSpeakingLang(item.label);
+
+      if (!activeAudioRef.current) {
+        activeAudioRef.current = new Audio();
+      }
+      const audio = activeAudioRef.current;
+
+      let nextBlobPromise = fetchBackendTtsBlob(shortLang, segments[startIndex].text).catch((err) => {
+        throw err;
+      });
+
+      for (let i = startIndex; i < segments.length; i += 1) {
+        if (speechRequestIdRef.current !== reqId) return;
+        const current = segments[i];
+        try {
+          const blob = await nextBlobPromise;
+          if (speechRequestIdRef.current !== reqId) return;
+
+          // Prefetch next segment while current audio plays without triggering unhandled rejections.
+          if (i + 1 < segments.length) {
+            nextBlobPromise = fetchBackendTtsBlob(shortLang, segments[i + 1].text);
+            nextBlobPromise.catch(() => {});
+          }
+
+          const audioUrl = URL.createObjectURL(blob);
+          if (activeAudioUrlRef.current) {
+            URL.revokeObjectURL(activeAudioUrlRef.current);
+          }
+          activeAudioUrlRef.current = audioUrl;
+
+          audio.src = audioUrl;
+          if ("preservesPitch" in audio) audio.preservesPitch = true;
+          audio.playbackRate = audioRate;
+
+          await new Promise((resolve, reject) => {
+            audio.onended = resolve;
+            audio.onerror = () => reject(new Error("Audio playback error"));
+            audio.play().catch(reject);
+          });
+
+          if (speechRequestIdRef.current !== reqId) return;
+
+          if (i + 1 < segments.length && current.pauseAfterMs > 0) {
+            await new Promise((resolve) => {
+              speechTimerRef.current = window.setTimeout(resolve, current.pauseAfterMs);
+            });
+          }
+        } catch {
+          if (speechRequestIdRef.current === reqId) {
+            playWebSpeechSequence(item, segments, i, reqId, speechRate, null);
+          }
+          return;
+        }
+      }
+
+      if (speechRequestIdRef.current === reqId) {
+        stopAllSpeech();
+      }
+    },
+    [apiUrl, authToken, fetchBackendTtsBlob, playWebSpeechSequence, stopAllSpeech]
+  );
+
+  const speak = useCallback(
+    (item, input, options = {}) => {
+      const rawSegments = Array.isArray(input)
+        ? input
+        : [{ text: String(input || ""), pauseAfterMs: 0 }];
+      const segments = rawSegments
+        .map((seg) =>
+          typeof seg === "string"
+            ? { text: seg.trim(), pauseAfterMs: 480 }
+            : { text: String(seg?.text || "").trim(), pauseAfterMs: seg?.pauseAfterMs ?? 480 }
+        )
+        .filter((seg) => seg.text.length > 0);
+      if (!segments.length) return;
+
+      const {
+        toggleSame = true,
+        speechRate = 0.78,
+        audioRate = 1.0,
+      } = options;
+      setSpeechNotice("");
+
+      if (toggleSame && speakingLang === item.label) {
+        stopAllSpeech();
+        return;
+      }
+
+      stopAllSpeech();
+      const reqId = speechRequestIdRef.current;
+
+      // Prefer neural backend TTS when signed in so all 6 languages sound warm and human.
+      if (apiUrl && authToken) {
+        playBackendSequence(item, segments, 0, reqId, audioRate, speechRate);
+        return;
+      }
+
+      playWebSpeechSequence(item, segments, 0, reqId, speechRate, (idx) => {
+        playBackendSequence(item, segments, idx, reqId, audioRate, speechRate);
+      });
+    },
+    [apiUrl, authToken, playBackendSequence, playWebSpeechSequence, speakingLang, stopAllSpeech]
+  );
+
+  return { speakingLang, speechNotice, setSpeechNotice, speak, stopAllSpeech };
+}
+
+
 function MudraLibrary({
   apiUrl,
   authToken,
@@ -113,13 +459,14 @@ function MudraLibrary({
   const [selectedName, setSelectedName] = useState(initialMudra || "");
   const [search, setSearch] = useState("");
   const [studiedFeedback, setStudiedFeedback] = useState("");
-  const [speakingLang, setSpeakingLang] = useState("");
-  const [speechNotice, setSpeechNotice] = useState("");
   const lastTapRef = useRef(0);
-  const speechRequestIdRef = useRef(0);
-  const speechTimerRef = useRef(null);
-  const activeAudioRef = useRef(null);
-  const activeAudioUrlRef = useRef("");
+  const {
+    speakingLang,
+    speechNotice,
+    setSpeechNotice,
+    speak: speakTranslation,
+    stopAllSpeech,
+  } = useSpeechPlayback(apiUrl, authToken);
 
   const groups = {
     asamyuta: [
@@ -212,124 +559,6 @@ function MudraLibrary({
         ? `Saved "${selectedName}" to Today's Report! (Double-click to undo)`
         : "Already logged today — double-click to undo."
     );
-  }
-
-  const stopAllSpeech = useCallback(() => {
-    speechRequestIdRef.current += 1;
-    if (speechTimerRef.current) {
-      window.clearTimeout(speechTimerRef.current);
-      speechTimerRef.current = null;
-    }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    if (activeAudioRef.current) {
-      activeAudioRef.current.pause();
-      activeAudioRef.current.src = "";
-      activeAudioRef.current = null;
-    }
-    if (activeAudioUrlRef.current) {
-      URL.revokeObjectURL(activeAudioUrlRef.current);
-      activeAudioUrlRef.current = "";
-    }
-    setSpeakingLang("");
-  }, []);
-
-  useEffect(() => () => stopAllSpeech(), [stopAllSpeech]);
-
-  async function playBackendTts(item, text, reqId) {
-    if (!apiUrl || !authToken) {
-      if (speechRequestIdRef.current === reqId) {
-        setSpeakingLang("");
-        setSpeechNotice(`No ${item.label} voice is available on this browser.`);
-      }
-      return;
-    }
-
-    const shortLang = item.lang.split("-")[0];
-    try {
-      if (speechRequestIdRef.current === reqId) setSpeakingLang(item.label);
-      const response = await fetch(
-        `${apiUrl}/api/tts?lang=${encodeURIComponent(shortLang)}&text=${encodeURIComponent(text)}`,
-        { headers: { Authorization: `Bearer ${authToken}` } }
-      );
-      if (!response.ok) throw new Error("TTS failed");
-      const blob = await response.blob();
-      if (speechRequestIdRef.current !== reqId) return;
-
-      const audioUrl = URL.createObjectURL(blob);
-      activeAudioUrlRef.current = audioUrl;
-      const audio = new Audio(audioUrl);
-      activeAudioRef.current = audio;
-
-      audio.onended = () => {
-        if (speechRequestIdRef.current === reqId) {
-          stopAllSpeech();
-        }
-      };
-      audio.onerror = () => {
-        if (speechRequestIdRef.current === reqId) {
-          stopAllSpeech();
-          setSpeechNotice(`Could not play ${item.label} audio.`);
-        }
-      };
-      await audio.play();
-    } catch {
-      if (speechRequestIdRef.current === reqId) {
-        stopAllSpeech();
-        setSpeechNotice(`Could not load ${item.label} audio.`);
-      }
-    }
-  }
-
-  function speakTranslation(item, text) {
-    if (!text) return;
-    setSpeechNotice("");
-
-    if (speakingLang === item.label) {
-      stopAllSpeech();
-      return;
-    }
-
-    stopAllSpeech();
-    const reqId = speechRequestIdRef.current;
-
-    const hasSpeechApi = typeof window !== "undefined" && "speechSynthesis" in window;
-    const voices = hasSpeechApi ? window.speechSynthesis.getVoices?.() || [] : [];
-    const wantedTags = [item.lang, ...item.fallbacks].map((tag) => tag.toLowerCase());
-    const shortLang = item.lang.split("-")[0].toLowerCase();
-    const matchedVoice =
-      voices.find((v) => wantedTags.includes((v.lang || "").toLowerCase())) ||
-      voices.find((v) => (v.lang || "").toLowerCase().startsWith(shortLang));
-
-    if (!hasSpeechApi || !matchedVoice) {
-      playBackendTts(item, text, reqId);
-      return;
-    }
-
-    setSpeakingLang(item.label);
-    // Short delay after cancel() prevents Chrome/Brave from dropping the next utterance.
-    speechTimerRef.current = window.setTimeout(() => {
-      if (speechRequestIdRef.current !== reqId) return;
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = item.lang;
-      utterance.voice = matchedVoice;
-      utterance.rate = 0.92;
-
-      utterance.onstart = () => {
-        if (speechRequestIdRef.current === reqId) setSpeakingLang(item.label);
-      };
-      utterance.onend = () => {
-        if (speechRequestIdRef.current === reqId) setSpeakingLang("");
-      };
-      utterance.onerror = (event) => {
-        if (speechRequestIdRef.current !== reqId) return;
-        if (event?.error === "canceled" || event?.error === "interrupted") return;
-        playBackendTts(item, text, reqId);
-      };
-
-      window.speechSynthesis.speak(utterance);
-    }, 60);
   }
 
   return (
@@ -576,7 +805,11 @@ function App() {
   const [cameraError, setCameraError] = useState("");
   const [selectedMudra] = useState(mudras.alapadma);
   const [prediction, setPrediction] = useState(null);
-  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [meaningMudraName, setMeaningMudraName] = useState("Alapadma");
+  const [meaningLang, setMeaningLang] = useState("en");
+  const [meaningMenuOpen, setMeaningMenuOpen] = useState(false);
+  const [meaningMenuCategory, setMeaningMenuCategory] = useState("single");
+  const meaningMenuRef = useRef(null);
   const [isUploading, setIsUploading] = useState(false);
   const [backendStatus, setBackendStatus] = useState("checking");
   const [modelReady, setModelReady] = useState(false);
@@ -589,6 +822,7 @@ function App() {
   const [isTraining, setIsTraining] = useState(false);
 
   const [authToken, setAuthToken] = useState(() => localStorage.getItem("mudratalk_token") || "");
+  const meaningSpeech = useSpeechPlayback(API_URL, authToken);
   const [currentUser, setCurrentUser] = useState(() => {
     try {
       const saved = localStorage.getItem("mudratalk_user");
@@ -602,7 +836,18 @@ function App() {
   const [learnedTodayNames, setLearnedTodayNames] = useState([]);
   const [jumpMudra, setJumpMudra] = useState(null);
   const [zoomedReferenceMudra, setZoomedReferenceMudra] = useState(null);
+  const [isVerifyingPose, setIsVerifyingPose] = useState(false);
+  const [manualOverrideMudra, setManualOverrideMudra] = useState("");
+  const [suggestionPage, setSuggestionPage] = useState(0);
   const loggedCooldownRef = useRef({});
+  const stabilizerRef = useRef({
+    lastEvalTime: 0,
+    pendingName: null,
+    pendingCount: 0,
+    lockedName: null,
+    lockedAt: 0,
+    noHandCount: 0,
+  });
 
   const trainingMudras = [
     "Pataka", "Tripataka", "Ardhapataka", "Kartarimukha 1",
@@ -688,37 +933,98 @@ function App() {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
 
           const lms = results.multiHandLandmarks;
+          const stab = stabilizerRef.current;
+          const now = Date.now();
+          const STABILITY_INTERVAL_MS = 250;
+          const INITIAL_LOCK_HITS = 3;
+          const LOCK_DURATION_MS = 3000; // Stick to locked mudra for 3 seconds before switching
+          const SWITCH_CONFIRM_HITS = 3;
+          const NO_HAND_CLEAR_HITS = 8;
+
           if (lms && lms.length > 0) {
-            lastLandmarkDetectTime.current = Date.now();
-
+            lastLandmarkDetectTime.current = now;
             drawHandSkeleton(ctx, lms[0], canvas.width, canvas.height);
-            const res = classifyLandmarks(lms[0]);
+            if (!stab.lockedName) {
+              setIsVerifyingPose(true);
+            }
 
-            if (res && res.recognized) {
-              setLiveResult({
-                prediction: res.mudra,
-                candidate: res.mudra,
-                accuracy: res.confidence,
-                recognized: true,
-                meaning: res.meaning,
-                model: "MediaPipe 21 Landmarks",
-              });
-              setModelReady(true);
-              setLivePredictionError("");
-            } else if (res) {
-              setLiveResult({
-                prediction: res.mudra || "Adjusting pose…",
-                candidate: res.mudra || "Adjusting pose…",
-                accuracy: res.confidence || 0.0,
-                recognized: false,
-                meaning: res.meaning || "Position hand clearly",
-                model: "MediaPipe 21 Landmarks",
-              });
+            if (now - stab.lastEvalTime < STABILITY_INTERVAL_MS) {
+              return;
+            }
+            stab.lastEvalTime = now;
+            stab.noHandCount = 0;
+
+            const res = classifyLandmarks(lms[0]);
+            const candidateName = res?.recognized ? res.mudra : "__UNRECOGNIZED__";
+
+            // Keep current locked mudra firmly in place for 6 seconds before allowing switches
+            if (stab.lockedName && stab.lockedName !== "__UNRECOGNIZED__") {
+              if (now - stab.lockedAt < LOCK_DURATION_MS) {
+                stab.pendingName = null;
+                stab.pendingCount = 0;
+                setIsVerifyingPose(false);
+                return;
+              }
+            }
+
+            if (candidateName === stab.pendingName) {
+              stab.pendingCount += 1;
+            } else {
+              stab.pendingName = candidateName;
+              stab.pendingCount = 1;
+            }
+
+            const requiredHits = stab.lockedName ? SWITCH_CONFIRM_HITS : INITIAL_LOCK_HITS;
+            if (candidateName !== stab.lockedName && stab.pendingCount < requiredHits) {
+              setIsVerifyingPose(true);
+            }
+
+            if (stab.pendingCount >= requiredHits && stab.lockedName !== candidateName) {
+              stab.lockedName = candidateName;
+              stab.lockedAt = now;
+              setIsVerifyingPose(false);
+              if (res && res.recognized) {
+                setLiveResult({
+                  prediction: res.mudra,
+                  candidate: res.mudra,
+                  accuracy: res.confidence,
+                  recognized: true,
+                  meaning: res.meaning,
+                  model: "MediaPipe 21 Landmarks",
+                });
+                setSuggestionPage(0);
+                setModelReady(true);
+                setLivePredictionError("");
+              } else if (res) {
+                setLiveResult({
+                  prediction: res.mudra || "Adjusting pose…",
+                  candidate: res.mudra || "Adjusting pose…",
+                  accuracy: res.confidence || 0.0,
+                  recognized: false,
+                  meaning: res.meaning || "Position hand clearly",
+                  model: "MediaPipe 21 Landmarks",
+                });
+              }
+            } else if (stab.pendingCount >= requiredHits) {
+              setIsVerifyingPose(false);
             }
           } else {
-            // No hand detected in frame: clear previous prediction and canvas
             ctx.clearRect(0, 0, canvas.width, canvas.height);
-            setLiveResult(null);
+            if (now - stab.lastEvalTime < STABILITY_INTERVAL_MS) {
+              return;
+            }
+            stab.lastEvalTime = now;
+            stab.noHandCount += 1;
+            stab.pendingName = null;
+            stab.pendingCount = 0;
+
+            const holdExpired = !stab.lockedName || now - stab.lockedAt >= LOCK_DURATION_MS;
+            if (holdExpired && stab.noHandCount >= NO_HAND_CLEAR_HITS) {
+              stab.lockedName = null;
+              stab.lockedAt = 0;
+              setIsVerifyingPose(false);
+              setLiveResult(null);
+            }
           }
         });
 
@@ -958,6 +1264,17 @@ function App() {
 
       setCameraOn(true);
       setLiveResult(null);
+      setIsVerifyingPose(false);
+      setManualOverrideMudra("");
+      setSuggestionPage(0);
+      stabilizerRef.current = {
+        lastEvalTime: 0,
+        pendingName: null,
+        pendingCount: 0,
+        lockedName: null,
+        lockedAt: 0,
+        noHandCount: 0,
+      };
       setLivePredictionError("");
       setPrediction(null);
     } catch (error) {
@@ -981,6 +1298,17 @@ function App() {
 
     setCameraOn(false);
     setLiveResult(null);
+    setIsVerifyingPose(false);
+    setManualOverrideMudra("");
+    setSuggestionPage(0);
+    stabilizerRef.current = {
+      lastEvalTime: 0,
+      pendingName: null,
+      pendingCount: 0,
+      lockedName: null,
+      lockedAt: 0,
+      noHandCount: 0,
+    };
     setLivePredictionError("");
     setPrediction(null);
     setCameraError("");
@@ -1088,31 +1416,72 @@ function App() {
     }
   }
 
-  function speakMeaning() {
-    if (!("speechSynthesis" in window)) {
-      setCameraError("Speech output is not supported in this browser.");
-      return;
+  const activeMeaningEntry =
+    mudraDetails.find(
+      (item) => item.name.toLowerCase() === meaningMudraName.toLowerCase()
+    ) ||
+    mudraDetails.find((item) => item.name === "Alapadma") ||
+    mudraDetails[0];
+  const activeMeaningContent =
+    activeMeaningEntry?.translations?.[meaningLang] ||
+    activeMeaningEntry?.translations?.en || {
+      title: selectedMudra.name,
+      subtitle: selectedMudra.subtitle,
+      description: selectedMudra.meaning,
+      usesHeading: "How it can be used",
+      uses: selectedMudra.uses,
+    };
+  const activeMeaningLangItem =
+    MEANING_LANGUAGES.find((item) => item.code === meaningLang) ||
+    MEANING_LANGUAGES[0];
+  const isSingleHandMeaning = activeMeaningEntry?.category?.startsWith("Asamyuta");
+  const activeMeaningImage = findReferenceMudra(activeMeaningEntry?.name);
+
+  useEffect(() => {
+    if (!meaningMenuOpen) return undefined;
+    function handleOutsideClick(event) {
+      if (meaningMenuRef.current && !meaningMenuRef.current.contains(event.target)) {
+        setMeaningMenuOpen(false);
+      }
     }
+    function handleEscape(event) {
+      if (event.key === "Escape") {
+        setMeaningMenuOpen(false);
+      }
+    }
+    document.addEventListener("pointerdown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [meaningMenuOpen]);
 
-    window.speechSynthesis.cancel();
-
-    const text = `${selectedMudra.name}. ${selectedMudra.meaning} It can be used to depict a blossomed lotus or flower. The exact meaning depends on the dance context.`;
-
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "en-IN";
-    utterance.rate = 0.9;
-
-    utterance.onstart = () => setIsSpeaking(true);
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => setIsSpeaking(false);
-
-    window.speechSynthesis.speak(utterance);
+  function speakMeaning() {
+    const langCode = activeMeaningLangItem.code || meaningLang;
+    const usesList = activeMeaningContent.uses || [];
+    const cleanTitle = stripBracketedEnglishForSpeech(activeMeaningContent.title, langCode);
+    const cleanSubtitle = stripBracketedEnglishForSpeech(activeMeaningContent.subtitle, langCode);
+    const cleanDesc = stripBracketedEnglishForSpeech(activeMeaningContent.description, langCode);
+    const cleanUsesHeading = stripBracketedEnglishForSpeech(activeMeaningContent.usesHeading, langCode);
+    const segments = [
+      { text: cleanTitle, pauseAfterMs: 550 },
+      { text: cleanSubtitle, pauseAfterMs: 550 },
+      ...splitSentencesWithPause(cleanDesc, 440, 600),
+      { text: cleanUsesHeading, pauseAfterMs: 420 },
+      ...usesList.map((use, idx) => ({
+        text: stripBracketedEnglishForSpeech(use, langCode),
+        pauseAfterMs: idx === usesList.length - 1 ? 0 : 480,
+      })),
+    ];
+    meaningSpeech.speak(activeMeaningLangItem, segments, {
+      toggleSame: false,
+      speechRate: 0.78,
+      audioRate: 1.0,
+    });
   }
 
-  function stopSpeaking() {
-    window.speechSynthesis?.cancel();
-    setIsSpeaking(false);
-  }
+  const stopSpeaking = meaningSpeech.stopAllSpeech;
 
   const handleLogout = useCallback(() => {
     localStorage.removeItem("mudratalk_token");
@@ -1249,7 +1618,7 @@ function App() {
   );
 
   useEffect(() => {
-    if (!authToken || !currentUser) return undefined;
+    if (!authToken || !currentUser || activePortalTab) return undefined;
     if (typeof window === "undefined" || !("IntersectionObserver" in window)) return undefined;
 
     const selectors = [
@@ -1285,7 +1654,7 @@ function App() {
     targets.forEach((el) => observer.observe(el));
 
     return () => observer.disconnect();
-  }, [authToken, currentUser]);
+  }, [authToken, currentUser, activePortalTab]);
 
   useEffect(() => {
     if (!zoomedReferenceMudra) return undefined;
@@ -1296,13 +1665,55 @@ function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [zoomedReferenceMudra]);
 
+  const navigateToHomeSection = useCallback((event, sectionId) => {
+    if (event) event.preventDefault();
+    stopSpeaking();
+    setActivePortalTab("");
+    window.setTimeout(() => {
+      if (!sectionId || sectionId === "top") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth" });
+    }, 40);
+  }, [stopSpeaking]);
+
+  const openPortalTab = useCallback((tab) => {
+    stopSpeaking();
+    setActivePortalTab((prev) => {
+      const next = prev === tab ? "" : tab;
+      if (next) {
+        window.scrollTo({ top: 0, behavior: "auto" });
+      }
+      return next;
+    });
+  }, [stopSpeaking]);
+
   if (!authToken || !currentUser) {
     return <LoginPage apiUrl={API_URL} onLoginSuccess={handleLoginSuccess} />;
   }
 
-  const detectedReferenceMudra = findReferenceMudra(
+  const autoDetectedRefMudra = findReferenceMudra(
     liveResult?.prediction || liveResult?.candidate
   );
+  const activeDisplayName =
+    manualOverrideMudra ||
+    autoDetectedRefMudra?.name ||
+    liveResult?.prediction ||
+    liveResult?.candidate ||
+    "";
+  const detectedReferenceMudra = findReferenceMudra(activeDisplayName);
+  const orderedSuggestions = buildOrderedSuggestions(
+    detectedReferenceMudra?.name || ""
+  );
+  const visibleSuggestions = orderedSuggestions.slice(
+    suggestionPage * 4,
+    suggestionPage * 4 + 4
+  );
+  const activeMeaning = manualOverrideMudra
+    ? mudraTranslations[manualOverrideMudra]?.[0] ||
+      "Selected classical mudra reference."
+    : liveResult?.meaning || "";
 
   return (
     <div className="app home-page video-page single-page" id="top">
@@ -1326,7 +1737,7 @@ function App() {
       </video>
 
       <header className="navbar">
-        <a className="brand" href="#top" onClick={() => setActivePortalTab("")}>
+        <a className="brand" href="#top" onClick={(e) => navigateToHomeSection(e, "top")}>
           <span className="brand-icon" aria-hidden="true">M</span>
 
           <span>
@@ -1336,14 +1747,15 @@ function App() {
         </a>
 
         <nav className="navbar-links">
-          <a href="#learn" onClick={() => setActivePortalTab("")}>Learn</a>
-          <a href="#mudra-library" onClick={() => setActivePortalTab("")}>Mudra Library</a>
-          <a href="#recognize" onClick={() => setActivePortalTab("")}>Recognition</a>
+          <a href="#learn" onClick={(e) => navigateToHomeSection(e, "learn")}>Learn</a>
+          <a href="#meaning" onClick={(e) => navigateToHomeSection(e, "meaning")}>Meaning</a>
+          <a href="#mudra-library" onClick={(e) => navigateToHomeSection(e, "mudra-library")}>Mudra Library</a>
+          <a href="#recognize" onClick={(e) => navigateToHomeSection(e, "recognize")}>Recognition</a>
 
           <button
             type="button"
             className={`nav-portal-btn ${activePortalTab === "report" ? "active" : ""}`}
-            onClick={() => setActivePortalTab(activePortalTab === "report" ? "" : "report")}
+            onClick={() => openPortalTab("report")}
           >
             My Report
           </button>
@@ -1352,7 +1764,7 @@ function App() {
             <button
               type="button"
               className={`nav-portal-btn ${activePortalTab === "admin" ? "active" : ""}`}
-              onClick={() => setActivePortalTab(activePortalTab === "admin" ? "" : "admin")}
+              onClick={() => openPortalTab("admin")}
             >
               Student Reports
             </button>
@@ -1362,9 +1774,7 @@ function App() {
             <button
               type="button"
               className={`nav-portal-btn ${activePortalTab === "super_admin" ? "active" : ""}`}
-              onClick={() =>
-                setActivePortalTab(activePortalTab === "super_admin" ? "" : "super_admin")
-              }
+              onClick={() => openPortalTab("super_admin")}
             >
               Super Admin
             </button>
@@ -1380,7 +1790,7 @@ function App() {
         </nav>
       </header>
 
-      {currentUser && activePortalTab && (
+      {currentUser && activePortalTab ? (
         <section id="portal-dashboard" className="section portal-section">
           <div className="portal-topbar no-print">
             <div className="portal-tabs-row">
@@ -1413,7 +1823,7 @@ function App() {
             <button
               type="button"
               className="secondary-button"
-              onClick={() => setActivePortalTab("")}
+              onClick={(e) => navigateToHomeSection(e, "top")}
             >
               Back to Home
             </button>
@@ -1447,9 +1857,8 @@ function App() {
             />
           )}
         </section>
-      )}
-
-      <main id="home">
+      ) : (
+        <main id="home">
         <section className="hero">
           <div className="hero-copy">
             <span className="eyebrow">INDIAN CLASSICAL DANCE · AI</span>
@@ -1561,20 +1970,154 @@ function App() {
           </div>
 
           <article className="meaning-card">
-            <div className="meaning-icon">❀</div>
+            <div className="meaning-icon">
+              {activeMeaningImage ? (
+                <img
+                  src={activeMeaningImage.image}
+                  alt={`${activeMeaningEntry?.name || selectedMudra.name} reference mudra`}
+                  className="meaning-reference-img"
+                />
+              ) : (
+                "❀"
+              )}
+            </div>
 
             <div className="meaning-copy">
-              <span className="eyebrow">YOUR MUDRA GUIDE</span>
+              <div className="meaning-guide-top">
+                <span className="eyebrow">YOUR MUDRA GUIDE</span>
 
-              <h3>{selectedMudra.name}</h3>
-              <h4>{selectedMudra.subtitle}</h4>
+                <div className="meaning-lang-wrap">
+                  <label htmlFor="meaning-lang-select" className="meaning-lang-label">
+                    Language
+                  </label>
+                  <select
+                    id="meaning-lang-select"
+                    className="meaning-lang-select"
+                    value={meaningLang}
+                    onChange={(event) => {
+                      stopSpeaking();
+                      setMeaningLang(event.target.value);
+                    }}
+                  >
+                    {MEANING_LANGUAGES.map((item) => (
+                      <option key={item.code} value={item.code}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
 
-              <p>{selectedMudra.meaning}</p>
+              <div className="meaning-mudra-picker" ref={meaningMenuRef}>
+                <button
+                  type="button"
+                  className="meaning-picker-trigger"
+                  aria-expanded={meaningMenuOpen}
+                  aria-haspopup="menu"
+                  onClick={() => {
+                    setMeaningMenuOpen((open) => {
+                      const next = !open;
+                      if (next) {
+                        setMeaningMenuCategory(isSingleHandMeaning ? "single" : "double");
+                      }
+                      return next;
+                    });
+                  }}
+                >
+                  <span>
+                    {activeMeaningEntry?.name || selectedMudra.name} ·{" "}
+                    {isSingleHandMeaning
+                      ? "Single Hand Mudras (Asamyuta Hasta)"
+                      : "Double Hand Mudras (Samyuta Hasta)"}
+                  </span>
+                  <span className="meaning-picker-caret" aria-hidden="true">
+                    {meaningMenuOpen ? "▴" : "▾"}
+                  </span>
+                </button>
 
-              <h4>How it can be used</h4>
+                {meaningMenuOpen && (
+                  <div className="meaning-cascade-menu" role="menu">
+                    <div className="meaning-category-col">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`meaning-category-btn ${
+                          meaningMenuCategory === "single" ? "active" : ""
+                        }`}
+                        onMouseEnter={() => setMeaningMenuCategory("single")}
+                        onClick={() => setMeaningMenuCategory("single")}
+                      >
+                        <div className="meaning-category-text">
+                          <strong>Single Hand Mudras</strong>
+                          <span>Asamyuta Hasta · {SINGLE_HAND_DETAILS.length} mudras</span>
+                        </div>
+                        <span className="meaning-category-arrow" aria-hidden="true">
+                          ›
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`meaning-category-btn ${
+                          meaningMenuCategory === "double" ? "active" : ""
+                        }`}
+                        onMouseEnter={() => setMeaningMenuCategory("double")}
+                        onClick={() => setMeaningMenuCategory("double")}
+                      >
+                        <div className="meaning-category-text">
+                          <strong>Double Hand Mudras</strong>
+                          <span>Samyuta Hasta · {DOUBLE_HAND_DETAILS.length} mudras</span>
+                        </div>
+                        <span className="meaning-category-arrow" aria-hidden="true">
+                          ›
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="meaning-submenu-col" role="menu">
+                      <div className="meaning-submenu-title">
+                        {meaningMenuCategory === "single"
+                          ? `Single Hand Mudras (${SINGLE_HAND_DETAILS.length})`
+                          : `Double Hand Mudras (${DOUBLE_HAND_DETAILS.length})`}
+                      </div>
+                      <div className="meaning-submenu-list">
+                        {(meaningMenuCategory === "single"
+                          ? SINGLE_HAND_DETAILS
+                          : DOUBLE_HAND_DETAILS
+                        ).map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            role="menuitem"
+                            className={`meaning-submenu-item ${
+                              item.name === activeMeaningEntry?.name ? "active" : ""
+                            }`}
+                            onClick={() => {
+                              stopSpeaking();
+                              setMeaningMudraName(item.name);
+                              setMeaningMenuOpen(false);
+                            }}
+                          >
+                            <span>{item.name}</span>
+                            <small>#{item.id}</small>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <h3>{activeMeaningContent.title}</h3>
+              <h4>{activeMeaningContent.subtitle}</h4>
+
+              <p>{activeMeaningContent.description}</p>
+
+              <h4>{activeMeaningContent.usesHeading}</h4>
 
               <ul>
-                {selectedMudra.uses.map((use) => (
+                {(activeMeaningContent.uses || []).map((use) => (
                   <li key={use}>{use}</li>
                 ))}
               </ul>
@@ -1585,13 +2128,22 @@ function App() {
                 teacher or authoritative reference.
               </p>
 
+              {meaningSpeech.speechNotice && (
+                <p className="portal-error">{meaningSpeech.speechNotice}</p>
+              )}
+
               <div className="speech-actions">
-                <button className="primary-button" onClick={speakMeaning}>
-                  {isSpeaking ? "Speaking..." : "🔊 Listen to meaning"}
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={speakMeaning}
+                >
+                  {meaningSpeech.speakingLang ? "Speaking..." : "🔊 Listen to meaning"}
                 </button>
 
-                {isSpeaking && (
+                {meaningSpeech.speakingLang && (
                   <button
+                    type="button"
                     className="secondary-button"
                     onClick={stopSpeaking}
                   >
@@ -1683,8 +2235,12 @@ function App() {
               <div className="detection-caption">
                 Detected Mudra: {cameraOn
                   ? liveResult?.prediction || liveResult?.candidate
-                    ? liveResult.prediction || liveResult.candidate
-                    : "Hold your hand in front of the camera"
+                    ? isVerifyingPose
+                      ? `${liveResult.prediction || liveResult.candidate} (Detecting...)`
+                      : liveResult.prediction || liveResult.candidate
+                    : isVerifyingPose
+                      ? "Detecting..."
+                      : "Hold your hand in front of the camera"
                   : "Camera off"}
               </div>
 
@@ -1727,27 +2283,35 @@ function App() {
               <div className="result-symbol">✧</div>
 
               <h3>
-                {liveResult
-                  ? liveResult.prediction || liveResult.candidate || "Hold your mudra steady…"
-                  : cameraOn
-                    ? "Hold your hand in front of the camera"
-                    : "Start the camera to begin"}
+                {manualOverrideMudra
+                  ? manualOverrideMudra
+                  : liveResult
+                    ? liveResult.prediction || liveResult.candidate || "Detecting..."
+                    : cameraOn
+                      ? isVerifyingPose
+                        ? "Detecting..."
+                        : "Hold your hand in front of the camera"
+                      : "Start the camera to begin"}
               </h3>
 
               <p>
-                {liveResult
-                  ? liveResult.accuracy != null
-                    ? `${liveResult.recognized ? "Live match" : "Possible match"} · ${(liveResult.accuracy * 100).toFixed(0)}% confidence`
-                    : "Adjust your hand and lighting for a clearer match."
-                  : cameraOn
-                    ? "Show an Asamyuta (single hand) mudra to the camera for real-time 3D landmark recognition."
-                    : "Turn on the camera above to start real-time MediaPipe hand landmark detection."}
+                {manualOverrideMudra
+                  ? "Selected manually — compare your hand with the reference photo below."
+                  : liveResult
+                    ? liveResult.accuracy != null
+                      ? `${liveResult.recognized ? "Live match" : "Possible match"} · ${(liveResult.accuracy * 100).toFixed(0)}% confidence${isVerifyingPose ? " · Detecting..." : ""}`
+                      : "Adjust your hand and lighting for a clearer match."
+                    : cameraOn
+                      ? isVerifyingPose
+                        ? "Detecting..."
+                        : "Show an Asamyuta (single hand) mudra to the camera for calm landmark verification."
+                      : "Turn on the camera above to start real-time MediaPipe hand landmark detection."}
               </p>
 
-              {liveResult && liveResult.meaning && (
+              {activeMeaning && (
                 <div className="capture-result" style={{ marginTop: "1rem" }}>
                   <strong>Meaning & Context</strong>
-                  <p>{liveResult.meaning}</p>
+                  <p>{activeMeaning}</p>
                 </div>
               )}
 
@@ -1770,10 +2334,54 @@ function App() {
                   </button>
                 </div>
               )}
+
+              {(cameraOn || liveResult || manualOverrideMudra) && (
+                <div className="mudra-assist-box">
+                  <div className="mudra-assist-head">
+                    <strong>Which mudra are you trying?</strong>
+                    {manualOverrideMudra && (
+                      <button
+                        type="button"
+                        className="mudra-assist-reset"
+                        onClick={() => {
+                          setManualOverrideMudra("");
+                          setSuggestionPage(0);
+                        }}
+                      >
+                        Resume Auto Detect
+                      </button>
+                    )}
+                  </div>
+                  <div className="mudra-assist-pills">
+                    {visibleSuggestions.map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        className={`portal-pill ${manualOverrideMudra === name ? "active" : ""}`}
+                        onClick={() => setManualOverrideMudra(name)}
+                      >
+                        {name}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="portal-pill mudra-none-btn"
+                      onClick={() =>
+                        setSuggestionPage((page) =>
+                          (page + 1) * 4 >= orderedSuggestions.length ? 0 : page + 1
+                        )
+                      }
+                    >
+                      None of these →
+                    </button>
+                  </div>
+                </div>
+              )}
             </article>
           </div>
         </section>
       </main>
+      )}
 
       {zoomedReferenceMudra && (
         <div

@@ -17,6 +17,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 import requests
 
+try:
+    import edge_tts
+except ImportError:
+    edge_tts = None
+
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "mudratalk.db"
 SECRET_FILE = BASE_DIR / ".auth_secret"
@@ -651,37 +656,94 @@ def update_user_by_super_admin(
 
 _TTS_CACHE: dict[tuple[str, str], bytes] = {}
 
+_EDGE_TTS_VOICES = {
+    "en": "en-IN-NeerjaNeural",
+    "kn": "kn-IN-SapnaNeural",
+    "hi": "hi-IN-SwaraNeural",
+    "ta": "ta-IN-PallaviNeural",
+    "te": "te-IN-ShrutiNeural",
+    "ml": "ml-IN-SobhanaNeural",
+}
+
+
+def _split_tts_chunks(text: str, max_len: int = 180) -> list[str]:
+    chunks: list[str] = []
+    remaining = " ".join(text.split())
+    while len(remaining) > max_len:
+        window = remaining[:max_len]
+        split_at = -1
+        for sep in (". ", "। ", "! ", "? ", "; ", ", ", " "):
+            idx = window.rfind(sep)
+            if idx > max_len // 3:
+                split_at = idx + len(sep)
+                break
+        if split_at <= 0:
+            split_at = max_len
+        chunk = remaining[:split_at].strip()
+        if chunk:
+            chunks.append(chunk)
+        remaining = remaining[split_at:].strip()
+    if remaining:
+        chunks.append(remaining)
+    return chunks
+
+
+async def _synthesize_neural_tts(lang: str, clean_text: str) -> bytes:
+    if edge_tts is None:
+        raise RuntimeError("edge-tts package is not installed")
+    voice = _EDGE_TTS_VOICES.get(lang, "en-IN-NeerjaNeural")
+    communicator = edge_tts.Communicate(clean_text, voice, rate="-16%")
+    parts: list[bytes] = []
+    async for chunk in communicator.stream():
+        if chunk.get("type") == "audio" and chunk.get("data"):
+            parts.append(chunk["data"])
+    audio = b"".join(parts)
+    if not audio:
+        raise RuntimeError("No neural audio returned")
+    return audio
+
+
+def _synthesize_legacy_tts(lang: str, clean_text: str) -> bytes:
+    parts: list[bytes] = []
+    for chunk in _split_tts_chunks(clean_text, max_len=180):
+        resp = requests.get(
+            "https://translate.googleapis.com/translate_tts",
+            params={"ie": "UTF-8", "client": "gtx", "tl": lang, "q": chunk},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=8,
+        )
+        if resp.status_code != 200 or not resp.content:
+            raise HTTPException(status_code=502, detail="Could not generate speech audio.")
+        parts.append(resp.content)
+    return b"".join(parts)
+
 
 @router.get("/tts")
-def synthesize_speech(
+async def synthesize_speech(
     lang: Literal["en", "hi", "te", "ta", "kn", "ml"] = Query(...),
-    text: str = Query(..., min_length=1, max_length=250),
+    text: str = Query(..., min_length=1, max_length=1200),
     _user: dict = Depends(get_current_user),
 ):
     clean_text = text.strip()
     if not clean_text:
         raise HTTPException(status_code=400, detail="Text cannot be empty.")
 
-    cache_key = (lang, clean_text)
+    cache_key = (lang, f"neural:{clean_text}")
     audio_bytes = _TTS_CACHE.get(cache_key)
     if audio_bytes is None:
         try:
-            resp = requests.get(
-                "https://translate.googleapis.com/translate_tts",
-                params={"ie": "UTF-8", "client": "gtx", "tl": lang, "q": clean_text},
-                headers={"User-Agent": "Mozilla/5.0"},
-                timeout=8,
-            )
-            if resp.status_code != 200 or not resp.content:
-                raise HTTPException(status_code=502, detail="Could not generate speech audio.")
-            audio_bytes = resp.content
-            if len(_TTS_CACHE) >= 500:
-                _TTS_CACHE.clear()
-            _TTS_CACHE[cache_key] = audio_bytes
-        except HTTPException:
-            raise
+            audio_bytes = await _synthesize_neural_tts(lang, clean_text)
         except Exception:
-            raise HTTPException(status_code=502, detail="Text-to-speech service unavailable.")
+            try:
+                audio_bytes = _synthesize_legacy_tts(lang, clean_text)
+            except HTTPException:
+                raise
+            except Exception:
+                raise HTTPException(status_code=502, detail="Text-to-speech service unavailable.")
+
+        if len(_TTS_CACHE) >= 500:
+            _TTS_CACHE.clear()
+        _TTS_CACHE[cache_key] = audio_bytes
 
     return Response(
         content=audio_bytes,
