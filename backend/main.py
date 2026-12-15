@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import pickle
 import uuid
 from pathlib import Path
@@ -10,7 +11,6 @@ from pathlib import Path
 import cv2
 import mediapipe as mp
 import numpy as np
-import tensorflow as tf
 from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision
 from sklearn.neural_network import MLPClassifier
@@ -116,6 +116,10 @@ def load_cnn_model():
     if cnn_model is not None:
         return
 
+    if os.getenv("ENABLE_CNN", "true").strip().lower() in ("0", "false", "no"):
+        print("CNN loading skipped (ENABLE_CNN=false).")
+        return
+
     if not MODEL_PATH.exists():
         raise RuntimeError(f"CNN model not found: {MODEL_PATH}")
 
@@ -124,6 +128,7 @@ def load_cnn_model():
             f"Class labels not found: {CLASS_NAMES_PATH}"
         )
 
+    import tensorflow as tf
     cnn_model = tf.keras.models.load_model(MODEL_PATH)
 
     with open(CLASS_NAMES_PATH, "r", encoding="utf-8") as file:

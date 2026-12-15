@@ -4,4 +4,7 @@ services:
     runtime: docker
     region: singapore
     plan: free
-    healthCheckPath: /api/model/status
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENABLE_CNN
+        value: "false"

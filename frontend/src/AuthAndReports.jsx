@@ -110,7 +110,9 @@ export function LoginPage({ apiUrl, onLoginSuccess }) {
       setPassword("");
     } catch (err) {
       if (err.name === "TypeError") {
-        setError("Cannot reach backend server. Make sure uvicorn is running on port 8000.");
+        setError(
+          `Cannot reach backend server (${apiUrl}). Check that the backend service is running.`
+        );
       } else {
         setError(err.message || "Could not sign in.");
       }
