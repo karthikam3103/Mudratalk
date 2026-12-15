@@ -22,15 +22,64 @@ try:
 except ImportError:
     edge_tts = None
 
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:
+    psycopg = None
+    dict_row = None
+
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "mudratalk.db"
+DB_PATH = Path(os.getenv("MUDRATALK_DB_PATH", str(BASE_DIR / "mudratalk.db")))
 SECRET_FILE = BASE_DIR / ".auth_secret"
+RAW_DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+DATABASE_URL = (
+    RAW_DATABASE_URL.replace("postgres://", "postgresql://", 1)
+    if RAW_DATABASE_URL.startswith("postgres://")
+    else RAW_DATABASE_URL
+)
+USE_POSTGRES = bool(DATABASE_URL)
 
 TOKEN_EXPIRE_SECONDS = 60 * 60 * 24 * 7  # 7 days
 TOTAL_LIBRARY_MUDRAS = 52
+_CACHED_SECRET_KEY: Optional[str] = None
 
 security = HTTPBearer(auto_error=False)
 router = APIRouter(prefix="/api", tags=["Auth & Reports"])
+
+
+class _DBConnectionWrapper:
+    """Uniform context-managed DB connection wrapper supporting SQLite and PostgreSQL."""
+
+    def __init__(self, conn, is_postgres: bool):
+        self._conn = conn
+        self.is_postgres = is_postgres
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if exc_type is not None:
+            self._conn.rollback()
+        self._conn.close()
+
+    def _prepare_sql(self, sql: str) -> str:
+        if self.is_postgres:
+            return sql.replace("?", "%s")
+        return sql
+
+    def execute(self, sql: str, params: tuple = ()):
+        return self._conn.execute(self._prepare_sql(sql), params)
+
+    def insert_returning_id(self, sql: str, params: tuple = ()) -> int:
+        if self.is_postgres:
+            row = self._conn.execute(self._prepare_sql(f"{sql.rstrip()} RETURNING id"), params).fetchone()
+            return int(row["id"])
+        cursor = self._conn.execute(sql, params)
+        return int(cursor.lastrowid)
+
+    def commit(self):
+        self._conn.commit()
 
 
 # --------------------------------------------------
@@ -38,13 +87,45 @@ router = APIRouter(prefix="/api", tags=["Auth & Reports"])
 # --------------------------------------------------
 
 def get_secret_key() -> str:
+    global _CACHED_SECRET_KEY
     env_key = os.getenv("MUDRATALK_SECRET_KEY")
     if env_key:
         return env_key
+    if _CACHED_SECRET_KEY:
+        return _CACHED_SECRET_KEY
+
+    if USE_POSTGRES:
+        try:
+            with get_db() as conn:
+                row = conn.execute(
+                    "SELECT setting_value FROM app_settings WHERE setting_key = ?",
+                    ("jwt_secret",),
+                ).fetchone()
+                if row and row.get("setting_value"):
+                    _CACHED_SECRET_KEY = str(row["setting_value"]).strip()
+                    return _CACHED_SECRET_KEY
+                generated = secrets.token_hex(32)
+                conn.execute(
+                    "INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?) "
+                    "ON CONFLICT (setting_key) DO NOTHING",
+                    ("jwt_secret", generated),
+                )
+                conn.commit()
+                row = conn.execute(
+                    "SELECT setting_value FROM app_settings WHERE setting_key = ?",
+                    ("jwt_secret",),
+                ).fetchone()
+                _CACHED_SECRET_KEY = str(row["setting_value"]).strip() if row else generated
+                return _CACHED_SECRET_KEY
+        except Exception:
+            pass
+
     if SECRET_FILE.exists():
-        return SECRET_FILE.read_text(encoding="utf-8").strip()
+        _CACHED_SECRET_KEY = SECRET_FILE.read_text(encoding="utf-8").strip()
+        return _CACHED_SECRET_KEY
     generated = secrets.token_hex(32)
     SECRET_FILE.write_text(generated, encoding="utf-8")
+    _CACHED_SECRET_KEY = generated
     return generated
 
 
@@ -112,19 +193,34 @@ def decode_access_token(token: str) -> dict:
 # DATABASE SETUP
 # --------------------------------------------------
 
-def get_db() -> sqlite3.Connection:
+def get_db() -> _DBConnectionWrapper:
+    if USE_POSTGRES:
+        if psycopg is None:
+            raise RuntimeError("DATABASE_URL is set, but psycopg is not installed.")
+        conn = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+        return _DBConnectionWrapper(conn, is_postgres=True)
+
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    return _DBConnectionWrapper(conn, is_postgres=False)
 
 
 def init_db():
     with get_db() as conn:
+        id_col = "SERIAL PRIMARY KEY" if conn.is_postgres else "INTEGER PRIMARY KEY AUTOINCREMENT"
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS app_settings (
+                setting_key TEXT PRIMARY KEY,
+                setting_value TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            f"""
             CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id {id_col},
                 full_name TEXT NOT NULL,
                 username TEXT UNIQUE NOT NULL,
                 password_hash TEXT NOT NULL,
@@ -135,9 +231,9 @@ def init_db():
             """
         )
         conn.execute(
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS mudra_progress (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id {id_col},
                 user_id INTEGER NOT NULL,
                 mudra_name TEXT NOT NULL,
                 mudra_group TEXT NOT NULL DEFAULT 'Asamyuta',
@@ -208,7 +304,7 @@ class UpdateUserBySuperAdminRequest(BaseModel):
 # AUTH DEPENDENCIES
 # --------------------------------------------------
 
-def _sanitize_user(row: sqlite3.Row) -> dict:
+def _sanitize_user(row) -> dict:
     return {
         "id": row["id"],
         "full_name": row["full_name"],
@@ -414,7 +510,7 @@ def log_mudra_progress(body: LogProgressRequest, user: dict = Depends(get_curren
             if (now - last_dt).total_seconds() < 60:
                 return {"saved": False, "reason": "Recently logged", "id": recent["id"]}
 
-        cursor = conn.execute(
+        new_id = conn.insert_returning_id(
             """
             INSERT INTO mudra_progress (user_id, mudra_name, mudra_group, accuracy, mode, practiced_date, practiced_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -430,7 +526,6 @@ def log_mudra_progress(body: LogProgressRequest, user: dict = Depends(get_curren
             ),
         )
         conn.commit()
-        new_id = cursor.lastrowid
 
     return {"saved": True, "id": new_id, "practiced_date": today_str}
 
@@ -516,18 +611,23 @@ def list_students_with_progress(_admin: dict = Depends(require_admin)):
                 COUNT(DISTINCT mp.mudra_name) AS total_mudras,
                 COUNT(DISTINCT CASE WHEN mp.practiced_date = ? THEN mp.mudra_name END) AS learned_today,
                 COUNT(mp.id) AS total_sessions,
-                ROUND(COALESCE(AVG(mp.accuracy), 0), 1) AS avg_accuracy,
+                ROUND(CAST(COALESCE(AVG(mp.accuracy), 0) AS numeric), 1) AS avg_accuracy,
                 MAX(mp.practiced_date) AS last_practiced
             FROM users u
             LEFT JOIN mudra_progress mp ON mp.user_id = u.id
             WHERE u.role = 'student'
             GROUP BY u.id
-            ORDER BY last_practiced DESC, u.created_at DESC
+            ORDER BY (MAX(mp.practiced_date) IS NULL) ASC, MAX(mp.practiced_date) DESC, u.created_at DESC
             """,
             (today_str,),
         ).fetchall()
 
-    return {"students": [dict(r) for r in rows]}
+    students = []
+    for r in rows:
+        item = dict(r)
+        item["avg_accuracy"] = round(float(item.get("avg_accuracy") or 0), 1)
+        students.append(item)
+    return {"students": students}
 
 
 @router.get("/admin/students/{student_id}/report")
@@ -566,7 +666,7 @@ def get_super_admin_overview(_super: dict = Depends(require_super_admin)):
 
         top_mudras = conn.execute(
             """
-            SELECT mudra_name, COUNT(*) AS practices, ROUND(AVG(accuracy), 1) AS avg_accuracy
+            SELECT mudra_name, COUNT(*) AS practices, ROUND(CAST(AVG(accuracy) AS numeric), 1) AS avg_accuracy
             FROM mudra_progress
             GROUP BY mudra_name
             ORDER BY practices DESC
@@ -574,13 +674,19 @@ def get_super_admin_overview(_super: dict = Depends(require_super_admin)):
             """
         ).fetchall()
 
+    formatted_top_mudras = []
+    for r in top_mudras:
+        item = dict(r)
+        item["avg_accuracy"] = round(float(item.get("avg_accuracy") or 0), 1)
+        formatted_top_mudras.append(item)
+
     return {
         "total_students": counts["total_students"] or 0,
         "total_admins": counts["total_admins"] or 0,
         "total_super_admins": counts["total_super_admins"] or 0,
         "active_today": active_today or 0,
         "total_practice_logs": total_logs or 0,
-        "top_mudras": [dict(r) for r in top_mudras],
+        "top_mudras": formatted_top_mudras,
     }
 
 
@@ -605,7 +711,7 @@ def create_user_by_super_admin(
         if conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone():
             raise HTTPException(status_code=409, detail="Username already exists.")
 
-        cursor = conn.execute(
+        new_user_id = conn.insert_returning_id(
             """
             INSERT INTO users (full_name, username, password_hash, role, is_active, created_at)
             VALUES (?, ?, ?, ?, 1, ?)
@@ -613,7 +719,7 @@ def create_user_by_super_admin(
             (body.full_name.strip(), username, hash_password(body.password), body.role, now),
         )
         conn.commit()
-        row = conn.execute("SELECT * FROM users WHERE id = ?", (cursor.lastrowid,)).fetchone()
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (new_user_id,)).fetchone()
 
     return {"user": _sanitize_user(row)}
 

@@ -8,4 +8,5 @@ scikit-learn
 mediapipe
 requests
 edge-tts
+psycopg[binary]
 tensorflow==2.21.0
