@@ -42,7 +42,6 @@ const ALL_MUDRAS = [
   { name: "Shakata", group: "Samyuta" },
   { name: "Shankha", group: "Samyuta" },
   { name: "Chakra", group: "Samyuta" },
-  { name: "Samputa", group: "Samyuta" },
   { name: "Pasha", group: "Samyuta" },
   { name: "Kilaka", group: "Samyuta" },
   { name: "Matsya", group: "Samyuta" },
@@ -52,6 +51,7 @@ const ALL_MUDRAS = [
   { name: "Nagabandha", group: "Samyuta" },
   { name: "Khatva", group: "Samyuta" },
   { name: "Bherunda", group: "Samyuta" },
+  { name: "Samputa", group: "Samyuta" },
   { name: "Avahitta", group: "Samyuta" },
 ];
 

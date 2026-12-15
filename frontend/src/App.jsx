@@ -82,9 +82,9 @@ function MudraLibrary({
       "Anjali", "Kapota", "Karkata", "Svastika",
       "Dola", "Pushpaputa", "Utsanga", "Shivalinga",
       "Katakavardhana", "Kartarisvastika", "Shakata", "Shankha",
-      "Chakra", "Samputa", "Pasha", "Kilaka",
-      "Matsya", "Kurma", "Varaha", "Garuda",
-      "Nagabandha", "Khatva", "Bherunda", "Avahitta"
+      "Chakra", "Pasha", "Kilaka", "Matsya",
+      "Kurma", "Varaha", "Garuda", "Nagabandha",
+      "Khatva", "Bherunda", "Samputa", "Avahitta"
     ]
   };
 

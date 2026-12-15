@@ -1379,11 +1379,11 @@ a {
   width: 100%;
   max-width: none;
   margin: 0;
-  background: #ffffff;
-  padding: 16px;
+  background: #070406;
+  padding: 10px;
   border-radius: 16px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
-  border: 2px solid rgba(252, 165, 187, 0.3);
+  border: 1px solid rgba(252, 165, 187, 0.3);
 }
 
 .selected-mudra-detail .selected-mudra-highres-img {
