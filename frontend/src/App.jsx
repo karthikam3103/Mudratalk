@@ -37,6 +37,16 @@ const mudras = {
 };
 
 
+const TRANSLATION_LANGUAGES = [
+  { label: "English", lang: "en-IN", fallbacks: ["en-US", "en-GB", "en"] },
+  { label: "Hindi", lang: "hi-IN", fallbacks: ["hi"] },
+  { label: "Telugu", lang: "te-IN", fallbacks: ["te"] },
+  { label: "Tamil", lang: "ta-IN", fallbacks: ["ta"] },
+  { label: "Kannada", lang: "kn-IN", fallbacks: ["kn"] },
+  { label: "Malayalam", lang: "ml-IN", fallbacks: ["ml"] },
+];
+
+
 function MudraLibrary({
   authToken,
   learnedTodayNames,
@@ -49,6 +59,8 @@ function MudraLibrary({
   const [selectedName, setSelectedName] = useState(initialMudra || "");
   const [search, setSearch] = useState("");
   const [studiedFeedback, setStudiedFeedback] = useState("");
+  const [speakingLang, setSpeakingLang] = useState("");
+  const [speechNotice, setSpeechNotice] = useState("");
   const lastTapRef = useRef(0);
 
   const groups = {
@@ -147,6 +159,46 @@ function MudraLibrary({
     );
   }
 
+  function speakTranslation(item, text) {
+    if (!text) return;
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      setSpeechNotice("Speech output is not supported in this browser.");
+      return;
+    }
+
+    setSpeechNotice("");
+    if (speakingLang === item.label) {
+      window.speechSynthesis.cancel();
+      setSpeakingLang("");
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = item.lang;
+    utterance.rate = 0.92;
+
+    const voices = window.speechSynthesis.getVoices?.() || [];
+    const wantedTags = [item.lang, ...item.fallbacks].map((tag) => tag.toLowerCase());
+    const matchedVoice =
+      voices.find((v) => wantedTags.includes((v.lang || "").toLowerCase())) ||
+      voices.find((v) =>
+        wantedTags.some((tag) => (v.lang || "").toLowerCase().startsWith(tag.split("-")[0]))
+      );
+    if (matchedVoice) {
+      utterance.voice = matchedVoice;
+    }
+
+    utterance.onstart = () => setSpeakingLang(item.label);
+    utterance.onend = () => setSpeakingLang("");
+    utterance.onerror = () => {
+      setSpeakingLang("");
+      setSpeechNotice(`No ${item.label} voice is available on this device/browser.`);
+    };
+
+    window.speechSynthesis.speak(utterance);
+  }
+
   return (
     <section id="mudra-library" className="section mudra-library-section">
       <div className="section-heading">
@@ -164,6 +216,9 @@ function MudraLibrary({
             setSelectedName("");
             setSearch("");
             setStudiedFeedback("");
+            setSpeakingLang("");
+            setSpeechNotice("");
+            window.speechSynthesis?.cancel();
             lastTapRef.current = 0;
           }}
         >
@@ -182,6 +237,9 @@ function MudraLibrary({
             setSelectedName("");
             setSearch("");
             setStudiedFeedback("");
+            setSpeakingLang("");
+            setSpeechNotice("");
+            window.speechSynthesis?.cancel();
             lastTapRef.current = 0;
           }}
         >
@@ -230,6 +288,9 @@ function MudraLibrary({
             onChange={(event) => {
               setSelectedName(event.target.value);
               setStudiedFeedback("");
+              setSpeakingLang("");
+              setSpeechNotice("");
+              window.speechSynthesis?.cancel();
               lastTapRef.current = 0;
             }}
           >
@@ -252,6 +313,9 @@ function MudraLibrary({
                   onClick={() => {
                     setSelectedName(name);
                     setStudiedFeedback("");
+                    setSpeakingLang("");
+                    setSpeechNotice("");
+                    window.speechSynthesis?.cancel();
                     lastTapRef.current = 0;
                   }}
                 >
@@ -274,53 +338,89 @@ function MudraLibrary({
 
       {selectedName && (
         <article className="selected-mudra-detail">
-          <div className="selected-mudra-header">
-            <h3>{selectedName}</h3>
-            <div className="selected-mudra-meta">
-              <span className="mudra-category-pill">
-                {group === "asamyuta" ? "Single Hand (Asamyuta Hasta)" : "Double Hand (Samyuta Hasta)"}
-              </span>
-              {authToken && (
-                <button
-                  type="button"
-                  className={`portal-pill ${isLearnedToday ? "learned-today" : "active"}`}
-                  onClick={handleLearnedButtonClick}
-                  title={
-                    isLearnedToday
-                      ? "Double-click or double-tap to mark as unlearned for today"
-                      : "Click to mark as learned today"
-                  }
-                >
-                  {isLearnedToday
-                    ? "✓ Learned Today (Double-tap to undo)"
-                    : "✓ Mark as Learned Today"}
-                </button>
+          <div className="selected-mudra-layout">
+            <div className="selected-mudra-visual-wrap">
+              {selectedImage ? (
+                <img
+                  src={selectedImage.image}
+                  alt={`${selectedName} classical mudra`}
+                  className="selected-mudra-highres-img"
+                />
+              ) : (
+                <p className="muted-note">
+                  Reference image loading...
+                </p>
               )}
             </div>
-            {studiedFeedback && <p className="portal-success" style={{ marginTop: "10px" }}>{studiedFeedback}</p>}
-          </div>
 
-          <div className="selected-mudra-visual-wrap">
-            {selectedImage ? (
-              <img
-                src={selectedImage.image}
-                alt={`${selectedName} classical mudra`}
-                className="selected-mudra-highres-img"
-              />
-            ) : (
-              <p className="muted-note">
-                Reference image loading...
-              </p>
-            )}
-          </div>
-
-          <div className="mudra-translation-grid">
-            {["English", "Hindi", "Telugu", "Tamil", "Kannada", "Malayalam"].map((language, index) => (
-              <div className="mudra-language" key={language}>
-                <span>{language}</span>
-                <strong>{selectedTranslation?.[index] || "Translation not provided yet"}</strong>
+            <div className="selected-mudra-info">
+              <div className="selected-mudra-header">
+                <h3>{selectedName}</h3>
+                <div className="selected-mudra-meta">
+                  <span className="mudra-category-pill">
+                    {group === "asamyuta" ? "Single Hand (Asamyuta Hasta)" : "Double Hand (Samyuta Hasta)"}
+                  </span>
+                  {authToken && (
+                    <button
+                      type="button"
+                      className={`portal-pill ${isLearnedToday ? "learned-today" : "active"}`}
+                      onClick={handleLearnedButtonClick}
+                      title={
+                        isLearnedToday
+                          ? "Double-click or double-tap to mark as unlearned for today"
+                          : "Click to mark as learned today"
+                      }
+                    >
+                      {isLearnedToday
+                        ? "✓ Learned Today (Double-tap to undo)"
+                        : "✓ Mark as Learned Today"}
+                    </button>
+                  )}
+                </div>
+                {studiedFeedback && (
+                  <p className="portal-success" style={{ marginTop: "8px", width: "100%" }}>
+                    {studiedFeedback}
+                  </p>
+                )}
               </div>
-            ))}
+
+              {speechNotice && <p className="portal-error">{speechNotice}</p>}
+
+              <div className="mudra-translation-grid">
+                {TRANSLATION_LANGUAGES.map((item, index) => {
+                  const text = selectedTranslation?.[index] || "";
+                  const isActive = speakingLang === item.label;
+                  return (
+                    <div className="mudra-language" key={item.label}>
+                      <div className="mudra-language-head">
+                        <span>{item.label}</span>
+                        <button
+                          type="button"
+                          className={`lang-speak-btn ${isActive ? "speaking" : ""}`}
+                          onClick={() => speakTranslation(item, text)}
+                          disabled={!text}
+                          aria-label={
+                            isActive
+                              ? `Stop ${item.label} audio`
+                              : `Listen in ${item.label}`
+                          }
+                          title={
+                            text
+                              ? isActive
+                                ? `Stop ${item.label} audio`
+                                : `Listen in ${item.label}`
+                              : "No translation text available"
+                          }
+                        >
+                          {isActive ? "⏹" : "🔊"}
+                        </button>
+                      </div>
+                      <strong>{text || "Translation not provided yet"}</strong>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </article>
       )}
