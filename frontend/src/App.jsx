@@ -546,7 +546,6 @@ function App() {
   });
   const [activePortalTab, setActivePortalTab] = useState("");
   const [reportRefreshKey, setReportRefreshKey] = useState(0);
-  const [recentLoggedBanner, setRecentLoggedBanner] = useState("");
   const [learnedTodayNames, setLearnedTodayNames] = useState([]);
   const [jumpMudra, setJumpMudra] = useState(null);
   const loggedCooldownRef = useRef({});
@@ -1067,7 +1066,6 @@ function App() {
     setAuthToken("");
     setCurrentUser(null);
     setActivePortalTab("");
-    setRecentLoggedBanner("");
     setLearnedTodayNames([]);
   }, []);
 
@@ -1159,7 +1157,6 @@ function App() {
         );
         if (data.saved) {
           setReportRefreshKey((k) => k + 1);
-          setRecentLoggedBanner(`✓ Saved "${mudraName}" to Today's Report`);
           return true;
         }
         return false;
@@ -1189,7 +1186,6 @@ function App() {
           prev.filter((n) => n.toLowerCase() !== mudraName.toLowerCase())
         );
         setReportRefreshKey((k) => k + 1);
-        setRecentLoggedBanner("");
         return true;
       } catch {
         return false;
@@ -1197,18 +1193,6 @@ function App() {
     },
     [authToken]
   );
-
-  useEffect(() => {
-    if (!authToken || !liveResult?.recognized || !liveResult.prediction) return;
-    if (liveResult.prediction.includes("Adjusting")) return;
-    const accuracyPct = Math.round((Number(liveResult.accuracy) || 0.85) * 100);
-    if (accuracyPct < 60) return;
-    const groupName = handMode === "double" ? "Samyuta" : "Asamyuta";
-    const timerId = window.setTimeout(() => {
-      logMudraPractice(liveResult.prediction, groupName, accuracyPct, "camera");
-    }, 0);
-    return () => window.clearTimeout(timerId);
-  }, [authToken, liveResult, handMode, logMudraPractice]);
 
   useEffect(() => {
     if (!authToken || !currentUser) return undefined;
@@ -1698,12 +1682,6 @@ function App() {
                   <strong>Meaning & Context</strong>
                   <p>{liveResult.meaning}</p>
                 </div>
-              )}
-
-              {recentLoggedBanner && (
-                <p className="portal-success" style={{ marginTop: "12px" }}>
-                  {recentLoggedBanner}
-                </p>
               )}
             </article>
           </div>
