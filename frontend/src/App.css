@@ -2479,3 +2479,114 @@ html {
   font-size: 11px;
   font-weight: 600;
 }
+
+/* --------------------------------------------------
+   PAGE ENTRANCE & SCROLL REVEAL ANIMATIONS
+   -------------------------------------------------- */
+
+@keyframes mudraFadeRise {
+  0% {
+    opacity: 0;
+    transform: translateY(24px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mudraLotusFloat {
+  0%, 100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-6px) rotate(3deg);
+  }
+}
+
+/* Login screen entrance */
+.login-screen-card {
+  animation: mudraFadeRise 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Hero staggered entrance on entering home page */
+.home-page .hero-copy > .eyebrow {
+  animation: mudraFadeRise 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.06s both;
+}
+
+.home-page .hero-copy > h1 {
+  animation: mudraFadeRise 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both;
+}
+
+.home-page .hero-copy > p {
+  animation: mudraFadeRise 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.26s both;
+}
+
+.home-page .hero-copy > .primary-button {
+  animation: mudraFadeRise 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.36s both;
+}
+
+.home-page .hero-copy > .hero-note {
+  animation: mudraFadeRise 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.46s both;
+}
+
+/* Portal entrance */
+.portal-section .report-shell {
+  animation: mudraFadeRise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Subtle floating lotus accents */
+.reference-flower,
+.meaning-icon {
+  animation: mudraLotusFloat 4.8s ease-in-out infinite;
+}
+
+/* Scroll-triggered reveal */
+.reveal-on-scroll {
+  opacity: 0;
+  transform: translateY(28px) scale(0.985);
+  transition:
+    opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1) var(--reveal-delay, 0ms),
+    transform 0.7s cubic-bezier(0.22, 1, 0.36, 1) var(--reveal-delay, 0ms);
+  will-change: opacity, transform;
+}
+
+.reveal-on-scroll.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+/* Gentle hover elevation on cards after reveal */
+.reference-card.is-visible,
+.instruction-card.is-visible,
+.meaning-card.is-visible,
+.camera-card.is-visible,
+.result-card.is-visible {
+  transition:
+    opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.3s ease;
+}
+
+.reference-card.is-visible:hover,
+.instruction-card.is-visible:hover,
+.meaning-card.is-visible:hover,
+.camera-card.is-visible:hover,
+.result-card.is-visible:hover {
+  transform: translateY(-4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-screen-card,
+  .home-page .hero-copy > *,
+  .portal-section .report-shell,
+  .reference-flower,
+  .meaning-icon {
+    animation: none !important;
+  }
+  .reveal-on-scroll {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+}

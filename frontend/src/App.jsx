@@ -925,6 +925,45 @@ function App() {
     return () => window.clearTimeout(timerId);
   }, [authToken, liveResult, handMode, logMudraPractice]);
 
+  useEffect(() => {
+    if (!authToken || !currentUser) return undefined;
+    if (typeof window === "undefined" || !("IntersectionObserver" in window)) return undefined;
+
+    const selectors = [
+      ".section:not(.portal-section) .section-heading",
+      ".reference-card",
+      ".instruction-card",
+      ".meaning-card",
+      ".mudra-group-nav",
+      ".mudra-selection-card",
+      ".camera-card",
+      ".result-card",
+    ];
+    const targets = Array.from(document.querySelectorAll(selectors.join(", ")));
+    if (targets.length === 0) return undefined;
+
+    targets.forEach((el, idx) => {
+      el.classList.add("reveal-on-scroll");
+      el.style.setProperty("--reveal-delay", `${(idx % 3) * 80}ms`);
+    });
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("is-visible");
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.08, rootMargin: "0px 0px -30px 0px" }
+    );
+
+    targets.forEach((el) => observer.observe(el));
+
+    return () => observer.disconnect();
+  }, [authToken, currentUser]);
+
   if (!authToken || !currentUser) {
     return <LoginPage apiUrl={API_URL} onLoginSuccess={handleLoginSuccess} />;
   }
