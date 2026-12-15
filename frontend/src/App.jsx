@@ -841,13 +841,8 @@ function App() {
     localStorage.setItem("mudratalk_user", JSON.stringify(user));
     setAuthToken(token);
     setCurrentUser(user);
-    if (user.role === "super_admin") {
-      setActivePortalTab("super_admin");
-    } else if (user.role === "admin") {
-      setActivePortalTab("admin");
-    } else {
-      setActivePortalTab("");
-    }
+    setActivePortalTab("");
+    window.scrollTo({ top: 0, behavior: "auto" });
   }, []);
 
   useEffect(() => {
