@@ -46,6 +46,59 @@ const TRANSLATION_LANGUAGES = [
   { label: "Malayalam", lang: "ml-IN", fallbacks: ["ml"] },
 ];
 
+const RECOGNITION_IMAGE_ALIASES = {
+  pathaka: "Pataka",
+  tripathaka: "Tripataka",
+  ardhapathaka: "Ardhapataka",
+  katrimukha: "Kartarimukha",
+  ardhachandran: "Ardhachandra",
+  aralam: "Arala",
+  shukatundam: "Shukatunda",
+  sikharam: "Shikhara",
+  kapith: "Kapittha",
+  katakamukha_1: "Katakamukha",
+  katakamukha_2: "Katakamukha",
+  katakamukha_3: "Katakamukha",
+  chandrakala: "Chandrakala",
+  sarpasirsha: "Sarpashirsha",
+  mrigasirsha: "Mrigashirsha",
+  simhamukham: "Simhamukha",
+  kangulam: "Kangula",
+  alapadmam: "Alapadma",
+  chaturam: "Chatura",
+  bramaram: "Bhramara",
+  hamsasyam: "Hamsasya",
+  hamsapaksha: "Hamsapaksha",
+  mukulam: "Mukula",
+  tamarachudam: "Tamrachuda",
+  trishulam: "Trishula",
+  kapotham: "Kapota",
+  karkatta: "Karkata",
+  swastikam: "Svastika",
+  kartariswastika: "Kartarisvastika",
+  sakata: "Shakata",
+  shanka: "Shankha",
+  berunda: "Bherunda",
+};
+
+function findReferenceMudra(rawName) {
+  if (!rawName || typeof rawName !== "string") return null;
+  const trimmed = rawName.trim();
+  if (!trimmed || trimmed.includes("Adjusting") || trimmed.includes("Unknown") || trimmed.includes("+")) {
+    return null;
+  }
+  const lower = trimmed.toLowerCase();
+  const mappedName = RECOGNITION_IMAGE_ALIASES[lower] || trimmed;
+  const normalizedTarget = mappedName.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return (
+    mudraImages.find((item) => item.name.toLowerCase() === mappedName.toLowerCase()) ||
+    mudraImages.find(
+      (item) => item.name.toLowerCase().replace(/[^a-z0-9]/g, "") === normalizedTarget
+    ) ||
+    null
+  );
+}
+
 
 function MudraLibrary({
   apiUrl,
@@ -548,6 +601,7 @@ function App() {
   const [reportRefreshKey, setReportRefreshKey] = useState(0);
   const [learnedTodayNames, setLearnedTodayNames] = useState([]);
   const [jumpMudra, setJumpMudra] = useState(null);
+  const [zoomedReferenceMudra, setZoomedReferenceMudra] = useState(null);
   const loggedCooldownRef = useRef({});
 
   const trainingMudras = [
@@ -1233,9 +1287,22 @@ function App() {
     return () => observer.disconnect();
   }, [authToken, currentUser]);
 
+  useEffect(() => {
+    if (!zoomedReferenceMudra) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setZoomedReferenceMudra(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [zoomedReferenceMudra]);
+
   if (!authToken || !currentUser) {
     return <LoginPage apiUrl={API_URL} onLoginSuccess={handleLoginSuccess} />;
   }
+
+  const detectedReferenceMudra = findReferenceMudra(
+    liveResult?.prediction || liveResult?.candidate
+  );
 
   return (
     <div className="app home-page video-page single-page" id="top">
@@ -1683,10 +1750,66 @@ function App() {
                   <p>{liveResult.meaning}</p>
                 </div>
               )}
+
+              {detectedReferenceMudra && (
+                <div className="recognition-ref-box">
+                  <div className="recognition-ref-head">
+                    <strong>Reference Photo · {detectedReferenceMudra.name}</strong>
+                    <span>Click to enlarge</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="recognition-ref-btn"
+                    onClick={() => setZoomedReferenceMudra(detectedReferenceMudra)}
+                    aria-label={`Enlarge ${detectedReferenceMudra.name} reference photo`}
+                  >
+                    <img
+                      src={detectedReferenceMudra.image}
+                      alt={`${detectedReferenceMudra.name} reference mudra`}
+                    />
+                  </button>
+                </div>
+              )}
             </article>
           </div>
         </section>
       </main>
+
+      {zoomedReferenceMudra && (
+        <div
+          className="portal-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="zoomed-ref-title"
+          onClick={() => setZoomedReferenceMudra(null)}
+        >
+          <div
+            className="portal-modal-card ref-zoom-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="portal-modal-head">
+              <div>
+                <span className="eyebrow">REFERENCE MUDRA</span>
+                <h3 id="zoomed-ref-title">{zoomedReferenceMudra.name}</h3>
+              </div>
+              <button
+                type="button"
+                className="portal-close-btn"
+                onClick={() => setZoomedReferenceMudra(null)}
+                aria-label="Close enlarged reference photo"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="ref-zoom-img-wrap">
+              <img
+                src={zoomedReferenceMudra.image}
+                alt={`${zoomedReferenceMudra.name} enlarged reference`}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );
