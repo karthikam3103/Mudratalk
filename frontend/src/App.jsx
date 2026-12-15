@@ -48,6 +48,7 @@ const TRANSLATION_LANGUAGES = [
 
 
 function MudraLibrary({
+  apiUrl,
   authToken,
   learnedTodayNames,
   onMarkStudied,
@@ -62,29 +63,28 @@ function MudraLibrary({
   const [speakingLang, setSpeakingLang] = useState("");
   const [speechNotice, setSpeechNotice] = useState("");
   const lastTapRef = useRef(0);
+  const speechRequestIdRef = useRef(0);
+  const speechTimerRef = useRef(null);
+  const activeAudioRef = useRef(null);
+  const activeAudioUrlRef = useRef("");
 
   const groups = {
     asamyuta: [
-      "Pataka", "Tripataka", "Ardhapataka",
-      "Kartarimukha 1", "Kartarimukha 2", "Mayura",
-      "Ardhacandra", "Arala", "Sukatunda", "Musti",
-      "Sikhara", "Kapittha", "Katakamukha 1",
-      "Katakamukha 2", "Katakamukha 3", "Suci",
-      "Candrakala", "Padmakosa", "Sarpasiras",
-      "Mrgasirsa", "Simhamukha", "Kangula 1",
-      "Kangula 2", "Alapadma", "Catura", "Bhramara",
-      "Hamsasya", "Hamsapaksa", "Samdamsa", "Mukula",
-      "Tamracuda", "Trisula 1", "Trisula 2",
-      "Vyaghra / Urnanabha", "Ardhasuci", "Bana",
-      "Palli", "Pralambha", "Trilinga", "Ardha Kangula"
+      "Pataka", "Tripataka", "Ardhapataka", "Kartarimukha",
+      "Mayura", "Ardhachandra", "Arala", "Shukatunda",
+      "Mushti", "Shikhara", "Kapittha", "Katakamukha",
+      "Suchi", "Chandrakala", "Padmakosha", "Sarpashirsha",
+      "Mrigashirsha", "Simhamukha", "Kangula", "Alapadma",
+      "Chatura", "Bhramara", "Hamsasya", "Hamsapaksha",
+      "Sandamsha", "Mukula", "Tamrachuda", "Trishula"
     ],
     samyuta: [
       "Anjali", "Kapota", "Karkata", "Svastika",
-      "Dolahasta", "Puspaputa", "Utsanga 1", "Utsanga 2",
-      "Sivalinga", "Katakavardhana", "Kartarisvastika",
-      "Sakata", "Sankha", "Cakra", "Samputa", "Pasa",
-      "Kilaka", "Matsya", "Kurma", "Varaha", "Garuda",
-      "Nagabandha", "Khatva", "Bherunda", "Avahittha"
+      "Dola", "Pushpaputa", "Utsanga", "Shivalinga",
+      "Katakavardhana", "Kartarisvastika", "Shakata", "Shankha",
+      "Chakra", "Samputa", "Pasha", "Kilaka",
+      "Matsya", "Kurma", "Varaha", "Garuda",
+      "Nagabandha", "Khatva", "Bherunda", "Avahitta"
     ]
   };
 
@@ -107,19 +107,21 @@ function MudraLibrary({
   );
 
   const images = mudraImages || [];
-  const selectedImage = images.find((item) => {
-    const itemKey = cleanKey(item.name);
-    const wantedKey = cleanKey(selectedName);
-    return wantedKey && (
-      itemKey === wantedKey ||
-      itemKey.startsWith(wantedKey) ||
-      wantedKey.startsWith(itemKey)
-    );
-  });
+  const selectedImage =
+    images.find(
+      (item) => item.name?.toLowerCase() === selectedName.trim().toLowerCase()
+    ) ||
+    images.find((item) => {
+      const itemKey = cleanKey(item.name);
+      const wantedKey = cleanKey(selectedName);
+      return wantedKey && itemKey === wantedKey;
+    });
 
-  const selectedTranslation = Object.entries(mudraTranslations).find(
-    ([name]) => cleanKey(name) === cleanKey(selectedName)
-  )?.[1];
+  const selectedTranslation =
+    mudraTranslations[selectedName] ||
+    Object.entries(mudraTranslations).find(
+      ([name]) => cleanKey(name) === cleanKey(selectedName)
+    )?.[1];
 
   const isLearnedToday = Boolean(
     selectedName &&
@@ -159,44 +161,122 @@ function MudraLibrary({
     );
   }
 
+  const stopAllSpeech = useCallback(() => {
+    speechRequestIdRef.current += 1;
+    if (speechTimerRef.current) {
+      window.clearTimeout(speechTimerRef.current);
+      speechTimerRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    if (activeAudioRef.current) {
+      activeAudioRef.current.pause();
+      activeAudioRef.current.src = "";
+      activeAudioRef.current = null;
+    }
+    if (activeAudioUrlRef.current) {
+      URL.revokeObjectURL(activeAudioUrlRef.current);
+      activeAudioUrlRef.current = "";
+    }
+    setSpeakingLang("");
+  }, []);
+
+  useEffect(() => () => stopAllSpeech(), [stopAllSpeech]);
+
+  async function playBackendTts(item, text, reqId) {
+    if (!apiUrl || !authToken) {
+      if (speechRequestIdRef.current === reqId) {
+        setSpeakingLang("");
+        setSpeechNotice(`No ${item.label} voice is available on this browser.`);
+      }
+      return;
+    }
+
+    const shortLang = item.lang.split("-")[0];
+    try {
+      if (speechRequestIdRef.current === reqId) setSpeakingLang(item.label);
+      const response = await fetch(
+        `${apiUrl}/api/tts?lang=${encodeURIComponent(shortLang)}&text=${encodeURIComponent(text)}`,
+        { headers: { Authorization: `Bearer ${authToken}` } }
+      );
+      if (!response.ok) throw new Error("TTS failed");
+      const blob = await response.blob();
+      if (speechRequestIdRef.current !== reqId) return;
+
+      const audioUrl = URL.createObjectURL(blob);
+      activeAudioUrlRef.current = audioUrl;
+      const audio = new Audio(audioUrl);
+      activeAudioRef.current = audio;
+
+      audio.onended = () => {
+        if (speechRequestIdRef.current === reqId) {
+          stopAllSpeech();
+        }
+      };
+      audio.onerror = () => {
+        if (speechRequestIdRef.current === reqId) {
+          stopAllSpeech();
+          setSpeechNotice(`Could not play ${item.label} audio.`);
+        }
+      };
+      await audio.play();
+    } catch {
+      if (speechRequestIdRef.current === reqId) {
+        stopAllSpeech();
+        setSpeechNotice(`Could not load ${item.label} audio.`);
+      }
+    }
+  }
+
   function speakTranslation(item, text) {
     if (!text) return;
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      setSpeechNotice("Speech output is not supported in this browser.");
-      return;
-    }
-
     setSpeechNotice("");
+
     if (speakingLang === item.label) {
-      window.speechSynthesis.cancel();
-      setSpeakingLang("");
+      stopAllSpeech();
       return;
     }
 
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = item.lang;
-    utterance.rate = 0.92;
+    stopAllSpeech();
+    const reqId = speechRequestIdRef.current;
 
-    const voices = window.speechSynthesis.getVoices?.() || [];
+    const hasSpeechApi = typeof window !== "undefined" && "speechSynthesis" in window;
+    const voices = hasSpeechApi ? window.speechSynthesis.getVoices?.() || [] : [];
     const wantedTags = [item.lang, ...item.fallbacks].map((tag) => tag.toLowerCase());
+    const shortLang = item.lang.split("-")[0].toLowerCase();
     const matchedVoice =
       voices.find((v) => wantedTags.includes((v.lang || "").toLowerCase())) ||
-      voices.find((v) =>
-        wantedTags.some((tag) => (v.lang || "").toLowerCase().startsWith(tag.split("-")[0]))
-      );
-    if (matchedVoice) {
-      utterance.voice = matchedVoice;
+      voices.find((v) => (v.lang || "").toLowerCase().startsWith(shortLang));
+
+    if (!hasSpeechApi || !matchedVoice) {
+      playBackendTts(item, text, reqId);
+      return;
     }
 
-    utterance.onstart = () => setSpeakingLang(item.label);
-    utterance.onend = () => setSpeakingLang("");
-    utterance.onerror = () => {
-      setSpeakingLang("");
-      setSpeechNotice(`No ${item.label} voice is available on this device/browser.`);
-    };
+    setSpeakingLang(item.label);
+    // Short delay after cancel() prevents Chrome/Brave from dropping the next utterance.
+    speechTimerRef.current = window.setTimeout(() => {
+      if (speechRequestIdRef.current !== reqId) return;
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = item.lang;
+      utterance.voice = matchedVoice;
+      utterance.rate = 0.92;
 
-    window.speechSynthesis.speak(utterance);
+      utterance.onstart = () => {
+        if (speechRequestIdRef.current === reqId) setSpeakingLang(item.label);
+      };
+      utterance.onend = () => {
+        if (speechRequestIdRef.current === reqId) setSpeakingLang("");
+      };
+      utterance.onerror = (event) => {
+        if (speechRequestIdRef.current !== reqId) return;
+        if (event?.error === "canceled" || event?.error === "interrupted") return;
+        playBackendTts(item, text, reqId);
+      };
+
+      window.speechSynthesis.speak(utterance);
+    }, 60);
   }
 
   return (
@@ -216,16 +296,15 @@ function MudraLibrary({
             setSelectedName("");
             setSearch("");
             setStudiedFeedback("");
-            setSpeakingLang("");
             setSpeechNotice("");
-            window.speechSynthesis?.cancel();
+            stopAllSpeech();
             lastTapRef.current = 0;
           }}
         >
           <span className="tab-pill-icon">✋</span>
           <div className="tab-text-wrap">
             <span className="tab-name">Single Hand Mudras</span>
-            <span className="tab-sub">Asamyuta Hasta · 40 mudras</span>
+            <span className="tab-sub">Asamyuta Hasta · 28 mudras</span>
           </div>
         </button>
 
@@ -237,16 +316,15 @@ function MudraLibrary({
             setSelectedName("");
             setSearch("");
             setStudiedFeedback("");
-            setSpeakingLang("");
             setSpeechNotice("");
-            window.speechSynthesis?.cancel();
+            stopAllSpeech();
             lastTapRef.current = 0;
           }}
         >
           <span className="tab-pill-icon">👐</span>
           <div className="tab-text-wrap">
             <span className="tab-name">Double Hand Mudras</span>
-            <span className="tab-sub">Samyuta Hasta · 25 mudras</span>
+            <span className="tab-sub">Samyuta Hasta · 24 mudras</span>
           </div>
         </button>
       </div>
@@ -288,9 +366,8 @@ function MudraLibrary({
             onChange={(event) => {
               setSelectedName(event.target.value);
               setStudiedFeedback("");
-              setSpeakingLang("");
               setSpeechNotice("");
-              window.speechSynthesis?.cancel();
+              stopAllSpeech();
               lastTapRef.current = 0;
             }}
           >
@@ -313,9 +390,8 @@ function MudraLibrary({
                   onClick={() => {
                     setSelectedName(name);
                     setStudiedFeedback("");
-                    setSpeakingLang("");
                     setSpeechNotice("");
-                    window.speechSynthesis?.cancel();
+                    stopAllSpeech();
                     lastTapRef.current = 0;
                   }}
                 >
@@ -1478,6 +1554,7 @@ function App() {
 
       <MudraLibrary
         key={jumpMudra?.ts || "default"}
+        apiUrl={API_URL}
         authToken={authToken}
         learnedTodayNames={learnedTodayNames}
         initialGroup={jumpMudra?.group}

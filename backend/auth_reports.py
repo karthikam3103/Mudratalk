@@ -15,13 +15,14 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
+import requests
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "mudratalk.db"
 SECRET_FILE = BASE_DIR / ".auth_secret"
 
 TOKEN_EXPIRE_SECONDS = 60 * 60 * 24 * 7  # 7 days
-TOTAL_LIBRARY_MUDRAS = 65
+TOTAL_LIBRARY_MUDRAS = 52
 
 security = HTTPBearer(auto_error=False)
 router = APIRouter(prefix="/api", tags=["Auth & Reports"])
@@ -642,3 +643,48 @@ def update_user_by_super_admin(
         updated = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
 
     return {"user": _sanitize_user(updated)}
+
+
+# --------------------------------------------------
+# MULTI-LANGUAGE TEXT-TO-SPEECH PROXY + CACHE
+# --------------------------------------------------
+
+_TTS_CACHE: dict[tuple[str, str], bytes] = {}
+
+
+@router.get("/tts")
+def synthesize_speech(
+    lang: Literal["en", "hi", "te", "ta", "kn", "ml"] = Query(...),
+    text: str = Query(..., min_length=1, max_length=250),
+    _user: dict = Depends(get_current_user),
+):
+    clean_text = text.strip()
+    if not clean_text:
+        raise HTTPException(status_code=400, detail="Text cannot be empty.")
+
+    cache_key = (lang, clean_text)
+    audio_bytes = _TTS_CACHE.get(cache_key)
+    if audio_bytes is None:
+        try:
+            resp = requests.get(
+                "https://translate.googleapis.com/translate_tts",
+                params={"ie": "UTF-8", "client": "gtx", "tl": lang, "q": clean_text},
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=8,
+            )
+            if resp.status_code != 200 or not resp.content:
+                raise HTTPException(status_code=502, detail="Could not generate speech audio.")
+            audio_bytes = resp.content
+            if len(_TTS_CACHE) >= 500:
+                _TTS_CACHE.clear()
+            _TTS_CACHE[cache_key] = audio_bytes
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=502, detail="Text-to-speech service unavailable.")
+
+    return Response(
+        content=audio_bytes,
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )

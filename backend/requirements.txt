@@ -6,4 +6,5 @@ numpy
 opencv-python
 scikit-learn
 mediapipe
+requests
 tensorflow==2.21.0
