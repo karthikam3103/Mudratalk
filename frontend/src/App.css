@@ -405,6 +405,43 @@ a {
   line-height: 1;
 }
 
+.learn-reference-photo {
+  display: block;
+  width: min(100%, 280px);
+  height: 210px;
+  margin-top: 22px;
+  object-fit: contain;
+}
+
+.learn-mudra-picker {
+  margin: 14px 0 20px;
+}
+
+.learn-mudra-picker select {
+  display: block;
+  width: 100%;
+  min-height: 54px;
+  padding: 11px 44px 11px 16px;
+  appearance: none;
+  border: 1px solid #82445b;
+  border-radius: 10px;
+  color: #fff7f8;
+  background-color: #301520;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath fill='%23e99ab0' d='m3 5 5 5 5-5z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 16px center;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.learn-mudra-picker select:focus-visible {
+  outline: none;
+  border-color: #e99ab0;
+  box-shadow: 0 0 0 2px rgba(233, 154, 176, 0.2);
+}
+
 .reference-visual > p {
   margin: 10px 0 4px;
   font-family: "Playfair Display", Georgia, serif;
@@ -510,6 +547,60 @@ a {
   padding: 15px;
   border-radius: 5px;
   background: #f8f0ec;
+  border: 0;
+  width: 100%;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.video-placeholder:hover,
+.video-placeholder:focus-visible {
+  background: #f1e2e2;
+}
+
+.gesture-video-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(8, 4, 7, 0.86);
+}
+
+.gesture-video-modal {
+  position: relative;
+  width: min(900px, 100%);
+  padding: 44px 20px 20px;
+  border: 1px solid rgba(252, 165, 187, 0.35);
+  border-radius: 14px;
+  background: #180d12;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
+}
+
+.gesture-demo-video {
+  display: block;
+  width: 100%;
+  max-height: min(78vh, 680px);
+  border-radius: 8px;
+  background: #10090c;
+}
+
+.gesture-video-close {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  color: white;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
 }
 
 .play-icon {

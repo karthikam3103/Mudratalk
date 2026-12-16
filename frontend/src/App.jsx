@@ -21,23 +21,6 @@ const API_URL = import.meta.env.VITE_API_URL || (
   import.meta.env.DEV ? "http://127.0.0.1:8000" : "https://mudratalk.onrender.com"
 );
 
-const mudras = {
-  alapadma: {
-    name: "Alapadma",
-    subtitle: "The Fully Blossomed Lotus",
-    meaning:
-      "Alapadma is an open-hand gesture associated with a fully blossomed lotus. Its interpretation depends on the dance and storytelling context.",
-    uses: [
-      "Depicting a blossomed lotus or flower",
-      "Expressing beauty and blossoming",
-      "Supporting expressive storytelling in dance",
-    ],
-    instructions:
-      "Open your palm and spread your fingers outward in a relaxed, flower-like shape. Follow your teacher's reference for the traditional finger positions.",
-  },
-};
-
-
 const TRANSLATION_LANGUAGES = [
   { label: "English", lang: "en-IN", fallbacks: ["en-US", "en-GB", "en"] },
   { label: "Hindi", lang: "hi-IN", fallbacks: ["hi"] },
@@ -62,6 +45,14 @@ const SINGLE_HAND_DETAILS = mudraDetails.filter((item) =>
 const DOUBLE_HAND_DETAILS = mudraDetails.filter((item) =>
   item.category?.startsWith("Samyuta")
 );
+const LEARN_MUDRA_OPTIONS = ["Pataka", "Tripataka", "Shivalinga"];
+
+function formatMudraGuideCategory(name) {
+  const category = mudraDetails.find((item) => item.name === name)?.category;
+  return category?.startsWith("Samyuta")
+    ? "Double Hand Mudras (Samyuta Hasta)"
+    : "Single Hand Mudras (Asamyuta Hasta)";
+}
 
 const RECOGNITION_IMAGE_ALIASES = {
   pathaka: "Pataka",
@@ -815,9 +806,26 @@ function App() {
   const [cameraOn, setCameraOn] = useState(false);
   const [handMode, setHandMode] = useState("single");
   const [cameraError, setCameraError] = useState("");
-  const [selectedMudra] = useState(mudras.alapadma);
+  const [learnMudraName, setLearnMudraName] = useState("Pataka");
+  const learnMudraDetails = mudraDetails.find((item) => item.name === learnMudraName);
+  const learnMudraTranslation = learnMudraDetails?.translations?.en;
+  const selectedMudra = {
+    name: learnMudraName,
+    subtitle: learnMudraTranslation?.subtitle || "",
+    meaning: learnMudraTranslation?.description || "",
+    uses: learnMudraTranslation?.uses || [],
+    instructions: learnMudraTranslation?.description || "",
+    category: formatMudraGuideCategory(learnMudraName),
+  };
+  const learnMudraImage = findReferenceMudra(selectedMudra.name);
+  const learnMudraVideo = {
+    Pataka: "/pataka-demonstration.mp4",
+    Tripataka: "/tripataka-demonstration.mp4",
+    Shivalinga: "/shivalinga-demonstration.mp4",
+  }[learnMudraName];
+  const [showGestureVideo, setShowGestureVideo] = useState(false);
   const [prediction, setPrediction] = useState(null);
-  const [meaningMudraName, setMeaningMudraName] = useState("Alapadma");
+  const [meaningMudraName, setMeaningMudraName] = useState("Pataka");
   const [meaningLang, setMeaningLang] = useState("en");
   const [meaningMenuOpen, setMeaningMenuOpen] = useState(false);
   const [meaningMenuCategory, setMeaningMenuCategory] = useState("single");
@@ -1935,55 +1943,122 @@ function App() {
             <article className="reference-card">
               <div className="reference-visual">
                 <span className="image-tag">REFERENCE GESTURE</span>
-                <div className="reference-flower">❀</div>
-                <p>Alapadma</p>
-                <small>Open lotus-like hand gesture</small>
+                {learnMudraImage && (
+                  <img
+                    src={learnMudraImage.image}
+                    alt={`${selectedMudra.name} reference gesture`}
+                    className="learn-reference-photo"
+                  />
+                )}
+                <p>{selectedMudra.name}</p>
+                <small>{selectedMudra.subtitle}</small>
               </div>
 
               <div className="reference-caption">
                 <div>
                   <strong>{selectedMudra.name}</strong>
-                  <span>Alapadma · Lotus gesture</span>
+                  <span>{selectedMudra.subtitle} · {selectedMudra.category}</span>
                 </div>
 
                 <span className="flower-icon">✿</span>
               </div>
 
-              <p className="reference-warning">
-                This flower is an illustration, not a verified photograph of
-                the traditional hand position.
-              </p>
             </article>
 
             <article className="instruction-card">
-              <span className="eyebrow">YOUR LEARNING GUIDE</span>
+              <span className="eyebrow">YOUR MUDRA GUIDE</span>
+              <div className="learn-mudra-picker">
+                <select
+                  id="learn-mudra-select"
+                  aria-label="Choose a mudra"
+                  value={learnMudraName}
+                  onChange={(event) => {
+                    const nextName = event.target.value;
+                    setLearnMudraName(nextName);
+                    setMeaningMudraName(nextName);
+                    setShowGestureVideo(false);
+                  }}
+                >
+                  {LEARN_MUDRA_OPTIONS.map((name) => {
+                    return (
+                      <option key={name} value={name}>
+                        {name} · {formatMudraGuideCategory(name)}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
               <h3>How to form the gesture</h3>
               <p>{selectedMudra.instructions}</p>
 
               <div className="instruction-list">
                 <div>
                   <span>01</span>
-                  <p>Relax your hand and open your palm.</p>
+                  <p>{learnMudraName === "Shivalinga"
+                    ? "Hold the left hand open in Ardhachandra."
+                    : learnMudraName === "Tripataka"
+                      ? "Begin with the open palm position of Pataka."
+                      : "Hold your hand upright with the palm facing forward."}</p>
                 </div>
 
                 <div>
                   <span>02</span>
-                  <p>Spread your fingers into a flower-like shape.</p>
+                  <p>{learnMudraName === "Shivalinga"
+                    ? "Rest the right hand in Shikhara on the left palm."
+                    : learnMudraName === "Tripataka"
+                      ? "Bend your ring finger downward; keep the other fingers straight."
+                      : "Keep all four fingers straight together and bend the thumb gently across the palm."}</p>
                 </div>
 
                 <div>
                   <span>03</span>
-                  <p>Compare your fingers with a verified reference.</p>
+                  <p>Compare your hand with the {learnMudraName} reference image.</p>
                 </div>
               </div>
 
-              <div className="video-placeholder">
-                <span className="play-icon">▶</span>
-                <div>
-                  <strong>Gesture demonstration</strong>
-                  <small>Reference video will be added here</small>
+              {showGestureVideo ? (
+                <div
+                  className="gesture-video-backdrop"
+                  onClick={() => setShowGestureVideo(false)}
+                >
+                  <section
+                    className="gesture-video-modal"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={`${learnMudraName} gesture demonstration`}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      className="gesture-video-close"
+                      onClick={() => setShowGestureVideo(false)}
+                      aria-label="Close video"
+                    >
+                      ×
+                    </button>
+                    <video
+                      className="gesture-demo-video"
+                      src={learnMudraVideo}
+                      controls
+                      autoPlay
+                      playsInline
+                    />
+                  </section>
                 </div>
-              </div>
+              ) : (
+                <button
+                  type="button"
+                  className="video-placeholder"
+                  onClick={() => setShowGestureVideo(true)}
+                  aria-label={`Play ${learnMudraName} gesture demonstration`}
+                >
+                  <span className="play-icon">▶</span>
+                  <span>
+                    <strong>Gesture demonstration</strong>
+                    <small>Play the {learnMudraName} reference video</small>
+                  </span>
+                </button>
+              )}
 
               <p className="muted-note">
                 Follow a qualified Bharatanatyam teacher for the exact
