@@ -1781,7 +1781,9 @@ function App() {
 
       <header className="navbar">
         <a className="brand" href="#top" onClick={(e) => navigateToHomeSection(e, "top")}>
-          <span className="brand-icon" aria-hidden="true">M</span>
+          <span className="brand-icon brand-icon-photo">
+            <img src="/mudratalk-logo.jpg" alt="MUDRATALK logo" className="brand-logo-img" />
+          </span>
 
           <span>
             <strong>MUDRATALK</strong>

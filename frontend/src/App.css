@@ -87,6 +87,23 @@ a {
   color: white;
   background: var(--rose);
   font-size: 24px;
+  flex-shrink: 0;
+}
+
+.brand-icon-photo {
+  background: #ffffff;
+  overflow: hidden;
+  padding: 2px;
+  border: 1.5px solid rgba(243, 167, 187, 0.45);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+.brand-logo-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: 50%;
 }
 
 .brand strong,

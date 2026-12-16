@@ -131,7 +131,9 @@ export function LoginPage({ apiUrl, onLoginSuccess }) {
 
       <div className="portal-modal-card login-screen-card" role="main" aria-labelledby="login-page-title">
         <div className="login-brand-row">
-          <span className="brand-icon" aria-hidden="true">M</span>
+          <span className="brand-icon brand-icon-photo">
+            <img src="/mudratalk-logo.jpg" alt="MUDRATALK logo" className="brand-logo-img" />
+          </span>
           <div>
             <strong>MUDRATALK</strong>
             <small>Indian Classical Dance · AI</small>
