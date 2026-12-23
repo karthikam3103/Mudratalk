@@ -957,9 +957,9 @@ function App() {
           const now = Date.now();
           const STABILITY_INTERVAL_MS = 250;
           const INITIAL_LOCK_HITS = 3;
-          const LOCK_DURATION_MS = 3000; // Stick to locked mudra for 3 seconds before switching
-          const SWITCH_CONFIRM_HITS = 3;
-          const NO_HAND_CLEAR_HITS = 8;
+          const LOCK_DURATION_MS = 1800; // Brief hold to avoid flickering, clears promptly on invalid poses
+          const SWITCH_CONFIRM_HITS = 2;
+          const NO_HAND_CLEAR_HITS = 6;
 
           if (lms && lms.length > 0) {
             lastLandmarkDetectTime.current = now;
@@ -974,10 +974,11 @@ function App() {
             stab.lastEvalTime = now;
             stab.noHandCount = 0;
 
-            const res = classifyLandmarks(lms[0]);
+            const videoAspect = canvas.height > 0 ? canvas.width / canvas.height : 1;
+            const res = classifyLandmarks(lms[0], videoAspect);
             const candidateName = res?.recognized ? res.mudra : "__UNRECOGNIZED__";
 
-            // Keep current locked mudra firmly in place for 6 seconds before allowing switches
+            // Keep current locked mudra briefly before allowing switches
             if (stab.lockedName && stab.lockedName !== "__UNRECOGNIZED__") {
               if (now - stab.lockedAt < LOCK_DURATION_MS) {
                 stab.pendingName = null;
@@ -2411,9 +2412,9 @@ function App() {
                 {manualOverrideMudra
                   ? "Selected manually — compare your hand with the reference photo below."
                   : liveResult
-                    ? liveResult.accuracy != null
-                      ? `${liveResult.recognized ? "Live match" : "Possible match"} · ${(liveResult.accuracy * 100).toFixed(0)}% confidence${isVerifyingPose ? " · Detecting..." : ""}`
-                      : "Adjust your hand and lighting for a clearer match."
+                    ? liveResult.recognized && liveResult.accuracy != null
+                      ? `Live match · ${(liveResult.accuracy * 100).toFixed(0)}% confidence${isVerifyingPose ? " · Detecting..." : ""}`
+                      : `Does not match any mudra in the library closely enough${isVerifyingPose ? " · Detecting..." : "."}`
                     : cameraOn
                       ? isVerifyingPose
                         ? "Detecting..."

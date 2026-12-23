@@ -1,15 +1,12 @@
-# MUDRATALK
+# MUDRATALK Backend
 
-**MUDRATALK: An AI-Based Mudra Recognition System for Indian Traditional Dance Styles Using CNN.**
+FastAPI backend for **MUDRATALK**, serving authentication, student/admin progress tracking and reports, Edge-TTS voice synthesis, and optional server-side CNN / MediaPipe landmark model endpoints.
 
-## Live mudra recognition
+> **Note:** Live single-hand recognition in the web app currently runs **client-side** in the browser via [`frontend/src/landmarkClassifier.js`](../frontend/src/landmarkClassifier.js) (MediaPipe Hands 21 landmarks). The backend does not need manual webcam sample collection or retraining for normal single-hand recognition.
 
-The camera classifier learns from labeled camera frames stored under
-`dataset/train/<Mudra name>/`. Start with at least two mudras and collect at
-least 20 varied examples for each. Vary your distance, hand angle, and lighting
-while collecting; repeated identical frames are not useful training examples.
+## Setup
 
-Install the backend dependencies from the project root:
+Install dependencies from the project root:
 
 ```sh
 python3 -m pip install -r backend/requirements.txt
@@ -18,16 +15,26 @@ python3 -m pip install -r backend/requirements.txt
 Start FastAPI from the project root:
 
 ```sh
-python3 -m uvicorn backend.main:app --reload
+python3 -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Open the Recognition section in the frontend, select the pose shown, and press
-**Collect this mudra**. Press **Stop collecting** before changing the label.
-After collecting examples for at least two mudras, press **Train model**. The
-camera then checks the live view about once per second. The trained model is
-saved as `backend/mudra_model.pkl` and reloads after a backend restart.
+To skip loading the optional TensorFlow CNN model on startup:
 
-The current classifier uses whole-frame HOG image features and an SVM. It is a
-starter model, not a hand-landmark model; include varied backgrounds and camera
-angles in the labeled examples and treat confidence as an estimate. Recognition
-is limited to labels with collected training samples.
+```sh
+ENABLE_CNN=false python3 -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+## Key Components
+
+- **`backend/auth_reports.py`** — Authentication (`/api/auth/me`, login/signup), student progress logging (`/api/progress/log`, `/api/progress/today`), reporting (`/api/reports/my`, admin/super-admin routes), and speech synthesis (`/api/tts` via `edge-tts`). Uses PostgreSQL when `DATABASE_URL` is set, otherwise SQLite (`MUDRATALK_DB_PATH` or `backend/mudratalk.db`).
+- **`backend/main.py`** — Main FastAPI app with CORS configuration, static serving of `frontend/dist` when built, and optional ML endpoints:
+  - `GET /api/model/status` — Checks whether optional server-side models are loaded.
+  - `POST /api/predict` — Runs combined predictions when `mudra_cnn.keras` and/or `mudra_model_landmarks.pkl` (+ `hand_landmarker.task`) are present.
+  - `POST /api/collect` (admin only) — Saves labeled frames into `dataset/train/<Mudra name>/`.
+  - `POST /api/train` (admin only) — Returns instructions to train offline via `backend/train_cnn.py` and restart the backend.
+
+## Environment Variables
+
+- `DATABASE_URL` — Optional PostgreSQL URL (`postgres://` or `postgresql://`).
+- `MUDRATALK_DB_PATH` — Optional path to the local SQLite database file.
+- `ENABLE_CNN` — Set to `false` (or `0`/`no`) to disable loading `backend/mudra_cnn.keras`.

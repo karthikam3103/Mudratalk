@@ -4,18 +4,33 @@
  *
  * Fully scale-invariant: Normalizes distances by each finger's own phalanx
  * length so distance from the camera (near vs far) never alters recognition.
+ *
+ * Alapadma uses strict aspect-corrected fan-arc & thumb posture checks so a
+ * casual flat splayed open hand is rejected as "Unknown Pose".
  */
 
-function dist2d(p1, p2) {
-  const dx = p1.x - p2.x;
+function dist2d(p1, p2, aspect = 1) {
+  const dx = (p1.x - p2.x) * aspect;
   const dy = p1.y - p2.y;
   return Math.sqrt(dx * dx + dy * dy);
 }
 
 // Compute angle (in degrees) between three points with vertex at p2
-function angleBetween(p1, p2, p3) {
-  const v1 = { x: p1.x - p2.x, y: p1.y - p2.y };
-  const v2 = { x: p3.x - p2.x, y: p3.y - p2.y };
+function angleBetween(p1, p2, p3, aspect = 1) {
+  const v1 = { x: (p1.x - p2.x) * aspect, y: p1.y - p2.y };
+  const v2 = { x: (p3.x - p2.x) * aspect, y: p3.y - p2.y };
+  const dot = v1.x * v2.x + v1.y * v2.y;
+  const mag1 = Math.sqrt(v1.x * v1.x + v1.y * v1.y);
+  const mag2 = Math.sqrt(v2.x * v2.x + v2.y * v2.y);
+  if (mag1 === 0 || mag2 === 0) return 0;
+  const cos = Math.max(-1, Math.min(1, dot / (mag1 * mag2)));
+  return (Math.acos(cos) * 180) / Math.PI;
+}
+
+// Compute angle (in degrees) between two free vectors (a1->a2) and (b1->b2)
+function vectorAngle(a1, a2, b1, b2, aspect = 1) {
+  const v1 = { x: (a2.x - a1.x) * aspect, y: a2.y - a1.y };
+  const v2 = { x: (b2.x - b1.x) * aspect, y: b2.y - b1.y };
   const dot = v1.x * v2.x + v1.y * v2.y;
   const mag1 = Math.sqrt(v1.x * v1.x + v1.y * v1.y);
   const mag2 = Math.sqrt(v2.x * v2.x + v2.y * v2.y);
@@ -84,10 +99,12 @@ export function drawHandSkeleton(ctx, landmarks, width, height, color = "rgba(25
 /**
  * Classify a Single Hand (Asamyuta Hasta)
  */
-export function classifyLandmarks(lm) {
+export function classifyLandmarks(lm, aspect = 1) {
   if (!lm || lm.length < 21) {
     return { mudra: null, confidence: 0, recognized: false };
   }
+
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.2 && aspect < 5 ? aspect : 1;
 
   const wrist = lm[0];
   const thumbTip = lm[4];
@@ -474,7 +491,7 @@ export function classifyLandmarks(lm) {
     };
   }
 
-  // 17. All 4 fingers extended: Alapadma, Ardhachandra, Chatura, Sarpashirsha, Pataka
+  // 17. All 4 fingers extended: Alapadma (strict!), Ardhachandra, Chatura, Sarpashirsha, Pataka
   if (index.isExtended && middle.isExtended && ring.isExtended && pinky.isExtended) {
     const isSpreadWide =
       indexMiddleSpread > 0.30 ||
@@ -482,11 +499,42 @@ export function classifyLandmarks(lm) {
       ringPinkySpread > 0.30;
 
     if (isSpreadWide) {
+      // STRICT Alapadma check (matches Mudra_20_Alapadma.jpg):
+      // Reject casual flat splayed open hands where thumb sticks straight out sideways.
+      const isoPalmScale = Math.max(0.001, dist2d(wrist, middleMCP, safeAspect));
+      const isoIndexMidSpread = dist2d(indexTip, middleTip, safeAspect) / isoPalmScale;
+      const isoMidRingSpread = dist2d(middleTip, ringTip, safeAspect) / isoPalmScale;
+      const isoRingPinkySpread = dist2d(ringTip, pinkyTip, safeAspect) / isoPalmScale;
+      const isoThumbAngle = angleBetween(thumbTip, wrist, indexMCP, safeAspect);
+      const isoThumbToIndexMCP = dist2d(thumbTip, indexMCP, safeAspect) / isoPalmScale;
+      const thumbIndexFingerAngle = vectorAngle(thumbMCP, thumbTip, indexMCP, indexTip, safeAspect);
+      const indexPinkyFanAngle = vectorAngle(indexMCP, indexTip, pinkyMCP, pinkyTip, safeAspect);
+
+      const allFingersFanned =
+        isoIndexMidSpread >= 0.28 &&
+        isoMidRingSpread >= 0.26 &&
+        isoRingPinkySpread >= 0.24 &&
+        indexPinkyFanAngle >= 68;
+      const thumbInLotusPosture =
+        isoThumbAngle <= 58 &&
+        thumbIndexFingerAngle <= 45 &&
+        isoThumbToIndexMCP <= 0.90;
+
+      if (allFingersFanned && thumbInLotusPosture) {
+        return {
+          mudra: "Alapadma",
+          confidence: 0.96,
+          recognized: true,
+          meaning: "Full-bloomed lotus — fingers fanned wide in an arc with thumb raised beside index.",
+        };
+      }
+
+      // Any other spread/splayed flat open hand is NOT Alapadma -> Unknown Pose
       return {
-        mudra: "Alapadma",
-        confidence: 0.98,
-        recognized: true,
-        meaning: "Full-bloomed lotus — all fingers open and spread apart widely.",
+        mudra: "Unknown Pose",
+        confidence: 0.0,
+        recognized: false,
+        meaning: "Not a recognized mudra from the library. Match your hand closely to a reference pose.",
       };
     }
 
